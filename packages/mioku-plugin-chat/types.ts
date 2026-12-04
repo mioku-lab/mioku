@@ -19,7 +19,13 @@ export type BotRole = "owner" | "admin" | "member";
 export type ConstraintStrength = "low" | "medium" | "high";
 
 /** 回复场景，决定提示词里的回复指引 */
-export type ReplyContextType = "reply" | "comment" | "idle" | "review" | "poked";
+export type ReplyContextType =
+  | "reply"
+  | "comment"
+  | "idle"
+  | "review"
+  | "poked"
+  | "notice";
 
 /** 合并回复的多条消息 */
 export interface ReviewMessages {

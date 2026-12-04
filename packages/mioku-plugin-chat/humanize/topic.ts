@@ -14,7 +14,11 @@ export class TopicTracker {
   private db: ChatDatabase;
   private lastAnalyzedWindowEnd: Map<string, number> = new Map();
 
-  constructor(ai: AIInstance, configProvider: ChatConfigProvider, db: ChatDatabase) {
+  constructor(
+    ai: AIInstance,
+    configProvider: ChatConfigProvider,
+    db: ChatDatabase,
+  ) {
     this.ai = ai;
     this.getConfig = configProvider;
     this.db = db;
@@ -59,25 +63,26 @@ export class TopicTracker {
       const windowStartAt = windowEndAt - windowMs;
       if (windowStartAt <= 0) break;
 
-      const topic = this.db.getTopicByWindow(sessionId, windowStartAt, windowEndAt);
+      const topic = this.db.getTopicByWindow(
+        sessionId,
+        windowStartAt,
+        windowEndAt,
+      );
       if (!topic?.summary) continue;
 
       const keywords = this.parseKeywords(topic.keywords);
       const timeRange = `${this.formatTime(windowStartAt)} ~ ${this.formatTime(windowEndAt)}`;
       const keywordsLine =
         keywords.length > 0 ? ` | 关键词: ${keywords.join(", ")}` : "";
-      lines.push(
-        `- ${timeRange}: ${topic.summary.trim()}${keywordsLine}`,
-      );
+      lines.push(`- ${timeRange}: ${topic.summary.trim()}${keywordsLine}`);
     }
 
     if (lines.length === 0) return "";
 
     return [
-      "## Background Topics Outside Visible History (Reference Only)",
-      "These summaries are rough references about older group discussions.",
-      "Do not proactively bring them up unless users explicitly ask.",
-      ...lines,
+      "## 更早的群聊概要（背景，不要主动提）",
+      "这些只是帮你理解语境的旧话题；不要复述、不要主动接。",
+      ...lines.slice(0, 2),
     ].join("\n");
   }
 
@@ -95,7 +100,11 @@ export class TopicTracker {
 
     if (userMessages.length < 5) return;
 
-    const existing = this.db.getTopicByWindow(sessionId, windowStartAt, windowEndAt);
+    const existing = this.db.getTopicByWindow(
+      sessionId,
+      windowStartAt,
+      windowEndAt,
+    );
     const messagesBlock = userMessages
       .map((message, index) => {
         const time = this.formatTime(message.timestamp);

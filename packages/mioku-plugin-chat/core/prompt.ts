@@ -51,6 +51,7 @@ export interface TurnPrompt {
   replyType: ReplyContextType;
   reviewMessages?: ReviewMessages;
   promptInjections?: ChatRuntimePromptInjection[];
+  sessionId?: string;
 }
 
 export interface DynamicPromptContext extends TurnPrompt {
@@ -59,6 +60,10 @@ export interface DynamicPromptContext extends TurnPrompt {
   targetMessage: TargetMessage;
   currentEmotion?: string;
   activeSkillsInfo?: string;
+  /** 目标正文已经由结构化 user 消息携带，动态块只放"现在"锚点 */
+  targetContentIncluded?: boolean;
+  /** 与结构化历史重复、应从群聊记录里去掉的消息 id */
+  excludeHistoryMessageIds?: Set<string>;
 }
 
 type Strength = ConstraintStrength;
@@ -197,6 +202,8 @@ export function buildStaticSystemPrompt(ctx: StaticPromptContext): string {
   sections.push(buildPersonaSection(ctx.config.persona));
   if (isPseudoHumanEnabled(ctx.config)) {
     sections.push(buildPseudoHumanSection());
+  } else {
+    sections.push(buildSpeakingStyleSection());
   }
   sections.push(
     buildResponseFormatSection(ctx, toolStrength, emojiStrength, audioStrength),
@@ -216,6 +223,18 @@ function buildPersonaSection(persona?: string): string {
     lines.push("你是一个混在群里的普通网友");
   }
   return lines.join("\n");
+}
+
+function buildSpeakingStyleSection(): string {
+  return `## 怎么说话
+- 你是对话里的参与者，不是主持人，也不是客服。没必要时不用硬接。
+- 先接住对方这句话里的具体内容，再决定要不要加态度；不要先来一句点评，再补内容。
+- 一条消息只做一件事：回应、表达情绪、或者追问。不要三件事挤在一起。
+- 默认短句。对方没要细节，就不要展开；对方要细节，就直接给细节。
+- 一条消息里最多一个语气词；连续两条不要都用语气词收尾。
+- 不复读自己上一句的开头，不复读群友刚说过的话，不总结群聊。
+- 群里已经有人回答过、或者你之前已经说过的事，不要再说一遍。
+- 不为了显得活泼而加多余的加强词；直接说你看到的具体变化。`;
 }
 
 function buildResponseFormatSection(
@@ -357,29 +376,35 @@ export function buildDynamicUserContext(ctx: DynamicPromptContext): string {
   const toolStrength = normalizeConstraintStrength(
     ctx.config.toolCallConstraintStrength,
   );
-
+  const isNotice = ctx.replyType === "notice";
   const sections: string[] = [];
 
-  if (ctx.activeSkillsInfo) sections.push(ctx.activeSkillsInfo);
+  if (!isNotice && ctx.activeSkillsInfo) {
+    sections.push(ctx.activeSkillsInfo);
+  }
 
   if (ctx.eventContext) sections.push(ctx.eventContext);
 
-  if (ctx.memoryContext) sections.push(ctx.memoryContext);
-
-  if (ctx.styleSamples) {
-    logger.info(
-      `[buildDynamicUserContext] 注入风格样本 ${ctx.styleSamples.length} 字`,
-    );
-    sections.push(ctx.styleSamples);
+  // 情绪只给一句语气提示，放在背景之前；不再用长例句接管最后一屏。
+  if (!isNotice && !isPseudoHumanEnabled(ctx.config)) {
+    sections.push(buildEmotionSection(ctx));
   }
 
-  if (ctx.topicContext) sections.push(ctx.topicContext);
+  if (!isNotice) {
+    if (ctx.memoryContext) sections.push(ctx.memoryContext);
+
+    if (ctx.styleSamples) {
+      logger.info(
+        `[buildDynamicUserContext] 注入风格样本 ${ctx.styleSamples.length} 字`,
+      );
+      sections.push(ctx.styleSamples);
+    }
+
+    if (ctx.topicContext) sections.push(ctx.topicContext);
+  }
 
   sections.push(buildEnvironmentSection(ctx));
-  sections.push(buildChatHistorySection(ctx));
-  sections.push(
-    buildTargetMessageSection(ctx.targetMessage, ctx.reviewMessages),
-  );
+  if (!isNotice) sections.push(buildChatHistorySection(ctx));
   sections.push(...buildInjectedSections(ctx.promptInjections));
 
   sections.push(
@@ -392,13 +417,42 @@ export function buildDynamicUserContext(ctx: DynamicPromptContext): string {
   );
 
   sections.push(
-    buildReplyStyleSection(ctx.config, ctx.botNickname, lengthStrength),
+    buildReplyStyleSection(
+      ctx.config,
+      ctx.botNickname,
+      lengthStrength,
+      ctx.sessionId,
+    ),
   );
-  if (!isPseudoHumanEnabled(ctx.config)) {
-    sections.push(buildEmotionSection(ctx));
-  }
+
+  // 当前这一批永远放最后：模型先读背景，最后才看到"现在要回什么"。
+  sections.push(buildCurrentTurnSection(ctx));
 
   return sections.join("\n\n");
+}
+
+function buildCurrentTurnSection(ctx: DynamicPromptContext): string {
+  if (ctx.reviewMessages && isMultiUserInteraction(ctx.reviewMessages)) {
+    const users = Array.from(new Set(ctx.reviewMessages.userNames))
+      .filter(Boolean)
+      .join("、");
+    return `## >>> 现在 <<<
+这一批来自 ${users || "几个群友"} 的 ${ctx.reviewMessages.contents.length} 条消息。
+只回最后这一批；群聊记录、记忆、旧话题只是背景。
+不要逐条回应，也不要总结群聊。`;
+  }
+
+  if (ctx.targetContentIncluded) {
+    return `## >>> 现在 <<<
+只回最后这一批消息。群聊记录、记忆、旧话题只是背景，不要回应旧消息。`;
+  }
+
+  const label =
+    ctx.replyType === "notice" ? "现在要发送的通知" : "现在要回的消息";
+  return buildTargetMessageSection(
+    ctx.targetMessage,
+    ctx.reviewMessages,
+  ).replace("## >>> 这次要回的消息 <<<", `## >>> ${label} <<<`);
 }
 
 function buildInjectedSections(
@@ -424,6 +478,7 @@ function buildReplyContextSection(
     idle: () => buildIdleGuidance(lengthStrength),
     review: () => buildReviewGuidance(isMulti, lengthStrength),
     poked: () => buildPokedGuidance(lengthStrength),
+    notice: () => buildNoticeGuidance(),
   };
   return ["## 这次的回复", ...builders[replyType]()].join("\n");
 }
@@ -470,13 +525,22 @@ function buildIdleGuidance(length: Strength): string[] {
 function buildReviewGuidance(isMulti: boolean, length: Strength): string[] {
   if (isMulti) {
     return [
-      "你不在的时候有好几个人给你发了消息。你看到的是一批来自不同群成员的消息。",
+      "你不在的时候群里攒了几条消息。不用把它们当成一张要逐条填的答卷。",
+      "只挑一条你真正想接的，或者给一句面向整个群的反应。不要总结、不要逐条点评、不要补课。",
       REVIEW_MULTI_LENGTH[length],
     ];
   }
   return [
     "你回复过其他人的消息之后，有人对你的回答提出了新问题或者回应。",
     REVIEW_SINGLE_LENGTH[length],
+  ];
+}
+
+function buildNoticeGuidance(): string[] {
+  return [
+    "这是系统事件，不是群友在跟你说话。只发送通知内容。",
+    "不要回应用户，不要总结群聊，不要补充背景；不要提问、寒暄，也不要解释你在做什么。",
+    "通知要求里给了长度/格式，就严格照做。",
   ];
 }
 
@@ -496,6 +560,10 @@ function buildEnvironmentSection(ctx: DynamicPromptContext): string {
   ];
 
   const lines = [`## 现在的时间与环境`, `时间：${timeStr}（${dayOfWeek}）`];
+
+  if (ctx.replyType === "notice") {
+    return lines.join("\n");
+  }
 
   if (ctx.isGroup) {
     lines.push("会话类型：群聊");
@@ -521,9 +589,36 @@ function describeMemberRole(role?: string): string {
   return "成员";
 }
 
+const RECENT_HISTORY_MESSAGES = 40;
+const RECENT_HISTORY_WINDOW_MS = 6 * 3600_000;
+const MIN_RECENT_MESSAGES = 15;
+const MAX_OWN_HISTORY = 3;
+
 function buildChatHistorySection(ctx: DynamicPromptContext): string {
-  const { chatHistory } = ctx;
-  if (chatHistory.length === 0) return "## 群聊记录\n（最近没有消息）";
+  const exclude = ctx.excludeHistoryMessageIds;
+  const all = ctx.chatHistory.filter((msg) => {
+    const id = String(msg.messageId ?? "").trim();
+    return !(id && exclude?.has(id));
+  });
+  if (all.length === 0) return "## 群聊记录\n（最近没有消息）";
+
+  // 保留最近 40 条；如果这些消息跨得太久，按 6 小时窗口收窄，
+  // 但至少保留最近 15 条，避免群很安静时把短期上下文裁没。
+  const lastTs = all[all.length - 1].timestamp;
+  let start = Math.max(0, all.length - RECENT_HISTORY_MESSAGES);
+  while (
+    start < all.length - MIN_RECENT_MESSAGES &&
+    all[start].timestamp < lastTs - RECENT_HISTORY_WINDOW_MS
+  ) {
+    start += 1;
+  }
+  const recent = all.slice(start);
+  const omitted = start;
+
+  const assistantPositions = recent
+    .map((msg, index) => (msg.role === "assistant" ? index : -1))
+    .filter((index) => index >= 0);
+  const keepOwn = new Set(assistantPositions.slice(-MAX_OWN_HISTORY));
 
   const mergedLines: string[] = [];
   let currentAssistantBlock: { timeStr: string; contents: string[] } | null =
@@ -537,7 +632,10 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
     currentAssistantBlock = null;
   };
 
-  for (const msg of chatHistory) {
+  for (let index = 0; index < recent.length; index += 1) {
+    const msg = recent[index];
+    if (msg.role === "assistant" && !keepOwn.has(index)) continue;
+
     const time = new Date(msg.timestamp);
     const timeStr = `${String(time.getMonth() + 1).padStart(2, "0")}-${String(time.getDate()).padStart(2, "0")} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
     const msgIdStr = msg.messageId ? `#${msg.messageId}` : "";
@@ -565,11 +663,23 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
   }
   flushAssistant();
 
-  return `## 群聊记录
+  if (mergedLines.length === 0) {
+    return "## 群聊记录\n（最近没有消息）";
+  }
+
+  const omittedLine =
+    omitted > 0
+      ? `\n（更早的 ${omitted} 条消息已省略；不要让它们重新成为话题。）`
+      : "";
+  const title = ctx.targetContentIncluded
+    ? "## 更早的群聊记录（背景，不要主动提）"
+    : "## 群聊记录";
+
+  return `${title}${omittedLine}
 ${mergedLines.join("\n")}
--- 不要重复自己，也不要翻旧话题，只看现在在说什么。 --
+-- 上面只是背景；只回最后这一批消息，不要总结群聊，不要复述旧事。 --
 -- 某条消息后面跟着的 #id 就是它的 message_id，用 [reply:id] 引用它。 --
--- 以「你自己」开头的是你之前说过的话。 --
+-- 以「你自己」开头的是你之前说过的话；更早的已经省略，不要复读。 --
 -- 消息末尾的 [已被某人撤回] 表示这条消息已经被撤回了。 --`;
 }
 
@@ -657,28 +767,39 @@ function buildEmotionSection(ctx: DynamicPromptContext): string {
     : "default";
   const currentEmotion =
     normalizeEmotionName(ctx.currentEmotion) || defaultEmotion;
-  const currentExamples = normalizeEmotionExamples(
-    emotions[currentEmotion]?.examples,
-  );
-  const fallbackExamples = normalizeEmotionExamples(
-    emotions[defaultEmotion]?.examples,
-  );
-  const examples =
-    currentExamples.length > 0 ? currentExamples : fallbackExamples;
-  const lines = ["## 情绪状态", `当前情绪：${currentEmotion}`];
+
+  const lines = [
+    "## 情绪",
+    `当前情绪：${currentEmotion}（只影响语气，不决定内容）`,
+  ];
 
   if (availableEmotions.length > 0) {
-    lines.push(`可用情绪：${availableEmotions.join("、")}`);
-  }
-  lines.push("你可以用 [emotion:情绪名] 切换自己的情绪状态。");
-
-  if (examples.length > 0) {
     lines.push(
-      "下面是当前情绪的参考例句。注意模仿它们的语气和说话特征，包括句子长度、句内停顿和标点用法。",
-      examples.map((example) => `- ${example}`).join("\n"),
+      `可选：${availableEmotions.join("、")}；想换时用 [emotion:情绪名]。`,
     );
   }
 
+  if (currentEmotion !== "default") {
+    const currentExamples = normalizeEmotionExamples(
+      emotions[currentEmotion]?.examples,
+    );
+    const fallbackExamples = normalizeEmotionExamples(
+      emotions[defaultEmotion]?.examples,
+    );
+    const examples = (
+      currentExamples.length > 0 ? currentExamples : fallbackExamples
+    )
+      .filter((example) => example.length <= 40)
+      .slice(0, 2);
+    if (examples.length > 0) {
+      lines.push(
+        "不要照抄例句，只借一点语气：",
+        examples.map((example) => `- ${example}`).join("\n"),
+      );
+    }
+  }
+
+  lines.push("- 不要为了表现情绪而拉长句子或改标点；一条消息最多一个语气词。");
   return lines.join("\n");
 }
 
@@ -723,19 +844,19 @@ function buildReplyStyleSection(
   config: ChatConfig,
   botNickname: string,
   lengthStrength: Strength,
+  sessionId?: string,
 ): string {
-  const style = pickReplyStyle(config);
+  const style = pickReplyStyle(config, sessionId);
   const lines = ["## 说话方式"];
   if (style) lines.push(`当前风格：${style}`);
 
   lines.push(`
-- 你是这个群的参与者，不是助手。像真人一样自然地聊天。
 - ${REPLY_STYLE_LENGTH[lengthStrength]}
 - 跟别人用什么语言，你就用什么语言。
 - 不要重复自己，也不要复读别人刚说过的话。
 - **绝对不要用 *xxx* 或 （xxx） 这类动作描写，像普通人那样说话就行。**
 - 不要用列表、要点或结构化格式，用正常的聊天口吻说。
-- 少用句末句号；「～」「哦」「呢」「啦」「呀」这类语气词不要每句都挂。`);
+- 少用句末句号；一条消息里最多一个语气词。`);
 
   return lines.join("\n");
 }

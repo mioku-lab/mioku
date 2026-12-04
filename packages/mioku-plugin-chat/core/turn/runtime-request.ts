@@ -10,6 +10,7 @@ import type {
   ChatConfig,
   ChatTarget,
   ChatTurnEvent,
+  ReplyContextType,
   TargetMessage,
 } from "../../types";
 import { toOptionalId } from "../../utils/record";
@@ -26,6 +27,7 @@ export interface ChatRuntimeRequest {
   targetMessage?: string;
   promptInjections?: ChatRuntimePromptInjection[];
   extraTools?: AITool[];
+  replyType?: ReplyContextType;
   send?: boolean;
 }
 
@@ -126,6 +128,7 @@ async function executeNow(
     },
     promptInjections: req.promptInjections,
     extraTools: req.extraTools,
+    replyType: req.replyType,
     send: req.send,
   });
 

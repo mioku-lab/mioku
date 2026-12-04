@@ -10,6 +10,7 @@ import { isPseudoHumanEnabled } from "../humanize";
 import type { SkillSessionManager } from "../manage/skill-session";
 import { buildStructuredUserMessages } from "../manage/group-structured-history";
 import { mainModelSupportsVision } from "../utils/model";
+import { contentText } from "./model-content";
 import { isRecord } from "../utils/record";
 import { createTools } from "./tools";
 import {
@@ -96,11 +97,44 @@ export async function runChat(
     triggerSkillRole: toolCtx.triggerSkillRole,
     emojiAgent: humanize.emojiAgent,
   });
+  const structured =
+    toolCtx.groupId && turn.structuredHistory?.currentUserInputs.length
+      ? turn.structuredHistory
+      : undefined;
+  const cachedHistory = structured
+    ? structured.manager.getMessages(sessionId, structured.ttlMs)
+    : [];
+  const currentUserMessages = structured
+    ? buildStructuredUserMessages(structured.currentUserInputs)
+    : [];
+
+  // 结构化历史已经带着最近的消息，文本群聊记录里就不再重复。
+  const excludeHistoryMessageIds = new Set<string>();
+  if (structured) {
+    for (const input of structured.currentUserInputs) {
+      const id = String(input.messageId ?? "").trim();
+      if (id) excludeHistoryMessageIds.add(id);
+    }
+    for (const message of cachedHistory) {
+      const text =
+        typeof message.content === "string"
+          ? message.content
+          : contentText(message.content);
+      for (const match of text.matchAll(/Message ID:\s*([^\s]+)/g)) {
+        const id = String(match[1] || "").trim();
+        if (id) excludeHistoryMessageIds.add(id);
+      }
+    }
+  }
+  const targetContentIncluded = Boolean(structured);
+
   const dynamicUserContext = buildDynamicUserContext({
     ...prompt,
     config,
     chatHistory: history,
     targetMessage,
+    targetContentIncluded,
+    excludeHistoryMessageIds,
     currentEmotion: pseudoHuman
       ? undefined
       : humanize.emotionAgent.getCurrent(sessionId).current,
@@ -117,17 +151,6 @@ export async function runChat(
     log.info(dynamicUserContext);
     log.info("[chat-engine] === End Prompts ===");
   }
-
-  const structured =
-    toolCtx.groupId && turn.structuredHistory?.currentUserInputs.length
-      ? turn.structuredHistory
-      : undefined;
-  const cachedHistory = structured
-    ? structured.manager.getMessages(sessionId, structured.ttlMs)
-    : [];
-  const currentUserMessages = structured
-    ? buildStructuredUserMessages(structured.currentUserInputs)
-    : [];
   const directImageUrls = mainModelSupportsVision(aiService, config.model)
     ? toolCtx.pendingImageUrls
     : undefined;
@@ -143,6 +166,7 @@ export async function runChat(
       dynamicUserContext,
       targetMessage,
       currentUserMessages,
+      targetInDynamic: !targetContentIncluded,
       imageUrls: directImageUrls,
     }).filter((message) => message.role !== "system"),
   );
@@ -182,6 +206,7 @@ export async function runChat(
         targetMessage,
         cachedHistory,
         currentUserMessages,
+        targetInDynamic: !targetContentIncluded,
         imageUrls: modelImageUrls,
       }),
       usageContext,
