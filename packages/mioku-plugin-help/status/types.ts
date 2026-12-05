@@ -97,6 +97,8 @@ export interface ResourceStatus {
   memTotalGB: number;
   /** Buffers + cache as reported by `systeminformation.mem().buffcache`. 0 if unavailable. */
   memBuffCacheGB: number;
+  /** macOS 使用 available(可用) 口径时的可用内存；其他平台不设置。 */
+  memAvailableGB?: number;
   /** 0..100, or 0 if no swap configured. */
   swapPercent: number;
   swapUsedGB: number;
@@ -137,6 +139,8 @@ export interface DiskEntry {
   mount: string;
   usedGB: number;
   totalGB: number;
+  /** 可用空间；旧数据可能没有该字段。 */
+  freeGB?: number;
   percent: number;
 }
 
