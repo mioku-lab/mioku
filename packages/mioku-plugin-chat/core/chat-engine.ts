@@ -108,23 +108,37 @@ export async function runChat(
     ? buildStructuredUserMessages(structured.currentUserInputs)
     : [];
 
-  // 结构化历史已经带着最近的消息，文本群聊记录里就不再重复。
   const excludeHistoryMessageIds = new Set<string>();
   if (structured) {
     for (const input of structured.currentUserInputs) {
       const id = String(input.messageId ?? "").trim();
       if (id) excludeHistoryMessageIds.add(id);
     }
-    for (const message of cachedHistory) {
-      const text =
-        typeof message.content === "string"
-          ? message.content
-          : contentText(message.content);
-      for (const match of text.matchAll(/Message ID:\s*([^\s]+)/g)) {
-        const id = String(match[1] || "").trim();
-        if (id) excludeHistoryMessageIds.add(id);
-      }
-    }
+  }
+  let excludeHistoryAfter: number | undefined;
+  for (const message of cachedHistory) {
+    if (message.role !== "user") continue;
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : contentText(message.content);
+    const match = text.match(
+      /^Time:\s*(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/m,
+    );
+    if (!match) continue;
+    const timestamp = new Date(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3]),
+      Number(match[4]),
+      Number(match[5]),
+      Number(match[6]),
+    ).getTime();
+    if (!Number.isFinite(timestamp)) continue;
+    excludeHistoryAfter =
+      excludeHistoryAfter === undefined
+        ? timestamp
+        : Math.min(excludeHistoryAfter, timestamp);
   }
   const targetContentIncluded = Boolean(structured);
 
@@ -135,6 +149,7 @@ export async function runChat(
     targetMessage,
     targetContentIncluded,
     excludeHistoryMessageIds,
+    excludeHistoryAfter,
     currentEmotion: pseudoHuman
       ? undefined
       : humanize.emotionAgent.getCurrent(sessionId).current,
@@ -145,6 +160,9 @@ export async function runChat(
     `[chat-engine] Session ${sessionId} | target: ${targetMessage.userName}(${targetMessage.userId}): "${targetMessage.content}"`,
   );
   if (config.debug) {
+    log.info(
+      `[chat-engine] context: cachedHistory=${cachedHistory.length} currentUserMessages=${currentUserMessages.length} excludeAfter=${excludeHistoryAfter ?? "none"}`,
+    );
     log.info("[chat-engine] === Static System Prompt ===");
     log.info(staticPrompt);
     log.info("[chat-engine] === Dynamic User Context ===");

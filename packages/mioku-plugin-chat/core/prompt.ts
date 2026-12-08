@@ -64,6 +64,8 @@ export interface DynamicPromptContext extends TurnPrompt {
   targetContentIncluded?: boolean;
   /** 与结构化历史重复、应从群聊记录里去掉的消息 id */
   excludeHistoryMessageIds?: Set<string>;
+  /** 结构化历史已覆盖的时间段；早于这个时间的文本记录才保留 */
+  excludeHistoryAfter?: number;
 }
 
 type Strength = ConstraintStrength;
@@ -439,12 +441,12 @@ function buildCurrentTurnSection(ctx: DynamicPromptContext): string {
     return `## >>> 现在 <<<
 这一批来自 ${users || "几个群友"} 的 ${ctx.reviewMessages.contents.length} 条消息。
 只回最后这一批；群聊记录、记忆、旧话题只是背景。
-不要逐条回应，也不要总结群聊。`;
+先接住其中真正想接的那一条，不要重复你刚才的立场；不要逐条回应，也不要总结群聊。`;
   }
 
   if (ctx.targetContentIncluded) {
     return `## >>> 现在 <<<
-只回最后这一批消息。群聊记录、记忆、旧话题只是背景，不要回应旧消息。`;
+只回最后这一批消息。先接住对方刚说的内容；群聊记录、记忆、旧话题只是背景，不要回应旧消息，也不要重复你上一句的立场。`;
   }
 
   const label =
@@ -498,6 +500,7 @@ function buildReplyGuidance(
   return [
     "有人在群里提到了你，可能是问你一个问题，也可能只是逗你一下。",
     REPLY_SINGLE_TOOL[tool],
+    "如果对方是在回答你上一句的问题，先接住这个答案，再决定要不要补充；不要重复你刚才的立场。",
     "如果对方没什么正经事、只是在逗你，别烦。用群聊记录推断意图，自然地接进去。如果对方在挑衅或骂人，就幽默但礼貌地回过去。",
     REPLY_SINGLE_LENGTH[length],
   ].filter(Boolean);
@@ -527,11 +530,13 @@ function buildReviewGuidance(isMulti: boolean, length: Strength): string[] {
     return [
       "你不在的时候群里攒了几条消息。不用把它们当成一张要逐条填的答卷。",
       "只挑一条你真正想接的，或者给一句面向整个群的反应。不要总结、不要逐条点评、不要补课。",
+      "如果其中有人是在回答你上一句的问题，先接住那个答案，不要重复你刚才的立场。",
       REVIEW_MULTI_LENGTH[length],
     ];
   }
   return [
     "你回复过其他人的消息之后，有人对你的回答提出了新问题或者回应。",
+    "如果对方是在回答你上一句的问题，先接住这个答案，再决定要不要补充；不要重复你刚才的立场。",
     REVIEW_SINGLE_LENGTH[length],
   ];
 }
@@ -598,9 +603,19 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
   const exclude = ctx.excludeHistoryMessageIds;
   const all = ctx.chatHistory.filter((msg) => {
     const id = String(msg.messageId ?? "").trim();
-    return !(id && exclude?.has(id));
+    if (id && exclude?.has(id)) return false;
+    if (
+      ctx.excludeHistoryAfter !== undefined &&
+      msg.timestamp >= ctx.excludeHistoryAfter
+    ) {
+      return false;
+    }
+    return true;
   });
-  if (all.length === 0) return "## 群聊记录\n（最近没有消息）";
+  const emptyText = ctx.targetContentIncluded
+    ? "## 更早的群聊记录（背景，不要主动提）\n（没有更早的消息）"
+    : "## 群聊记录\n（最近没有消息）";
+  if (all.length === 0) return emptyText;
 
   // 保留最近 40 条；如果这些消息跨得太久，按 6 小时窗口收窄，
   // 但至少保留最近 15 条，避免群很安静时把短期上下文裁没。
@@ -664,7 +679,7 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
   flushAssistant();
 
   if (mergedLines.length === 0) {
-    return "## 群聊记录\n（最近没有消息）";
+    return emptyText;
   }
 
   const omittedLine =
