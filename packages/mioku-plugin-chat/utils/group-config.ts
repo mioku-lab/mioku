@@ -10,6 +10,8 @@ const OVERRIDABLE_SUB_OBJECTS = [
   "searxng",
   "webReader",
   "dynamicDelay",
+  "typo",
+  "selfCorrection",
 ] as const;
 
 const OVERRIDABLE_BOOLEAN_FIELDS = [

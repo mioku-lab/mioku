@@ -78,6 +78,10 @@ export async function runChat(
   const { config, sessionId, aiService } = toolCtx;
   const log = toolCtx.ctx.logger;
   const pseudoHuman = isPseudoHumanEnabled(config);
+  const imperfection =
+    prompt.replyType === "notice"
+      ? undefined
+      : humanize.imperfection.createPlan(config);
 
   const { tools: chatTools } = createTools(toolCtx, skillManager);
   const activeSkillsInfo = skillManager.getActiveSkillsInfo(
@@ -203,7 +207,11 @@ export async function runChat(
   const stream =
     config.stream && onTextContent
       ? createReplyStream(async (text, _unitIndex, sentIndex) => {
-          const messageId = await onTextContent(text, sentIndex);
+          const applied = imperfection?.apply(text) ?? { text };
+          const outgoing = applied.correction
+            ? `${applied.text}\n${applied.correction}`
+            : applied.text;
+          const messageId = await onTextContent(outgoing, sentIndex);
           (toolCtx.sentMessageIndices ??= new Set<number>()).add(sentIndex);
           if (messageId) {
             (toolCtx.sentMessageIds ??= new Map<number, string>()).set(
@@ -211,6 +219,7 @@ export async function runChat(
               messageId,
             );
           }
+          return outgoing;
         })
       : undefined;
   const webBudget = createWebToolBudget(config.searxng.maxSearchCount);
@@ -333,15 +342,24 @@ export async function runChat(
   const finalMessages = mergeQuoteMarkerUnits(
     splitOutgoingUnits(finalText),
   ).filter((unit) => unit.trim() && unit.trim() !== "---");
-  const outgoingMessages =
-    stream && stream.sent.length > 0 ? [...stream.sent] : finalMessages;
+  let outgoingMessages: string[];
+  if (stream && stream.sent.length > 0) {
+    outgoingMessages = [...stream.sent];
+  } else {
+    outgoingMessages = [];
+    for (const message of finalMessages) {
+      const applied = imperfection?.apply(message) ?? { text: message };
+      outgoingMessages.push(applied.text);
+      if (applied.correction) outgoingMessages.push(applied.correction);
+    }
+  }
   aiService.finalizeUsage?.(usageId, {
     sentUserMessages: 1,
     sentAssistantMessages: outgoingMessages.length,
   });
 
   log.info(
-    `[chat-engine] Session ${sessionId} done | ${finalMessages.length} msg(s), ${allToolCalls.length} tool call(s)`,
+    `[chat-engine] Session ${sessionId} done | ${outgoingMessages.length} msg(s), ${allToolCalls.length} tool call(s)`,
   );
 
   persistStructuredHistory(
@@ -349,7 +367,7 @@ export async function runChat(
     sessionId,
     response.turnMessages,
     currentUserMessages,
-    finalMessages,
+    outgoingMessages,
   );
 
   return {

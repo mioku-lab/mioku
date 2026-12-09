@@ -15,7 +15,11 @@ export interface ReplyStream {
 
 /** 把流式增量切成完整的消息单元，每凑齐一条就交给 emit 发出 */
 export function createReplyStream(
-  emit: (text: string, unitIndex: number, sentIndex: number) => Promise<void>,
+  emit: (
+    text: string,
+    unitIndex: number,
+    sentIndex: number,
+  ) => Promise<string | void>,
 ): ReplyStream {
   const thinkFilter = createThinkTagStreamFilter();
   const sent: string[] = [];
@@ -35,8 +39,8 @@ export function createReplyStream(
     const index = unitIndex++;
     const text = cleanStreamSegment(unit);
     if (!text || text === "---") return;
-    await emit(text, index, sent.length);
-    sent.push(text);
+    const sentText = (await emit(text, index, sent.length)) || text;
+    sent.push(sentText);
   };
 
   const flush = async (force: boolean): Promise<void> => {
