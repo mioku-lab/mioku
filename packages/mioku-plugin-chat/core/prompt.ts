@@ -765,11 +765,12 @@ function buildQuoteDirectionBlock(
   return lines.join("\n");
 }
 
-/**
- * 情绪状态段落。
- *
- * TODO(情绪优化)
- */
+/** 参考发言的提示预算 */
+const MAX_EMOTION_REFERENCES = 10;
+const MAX_EMOTION_REFERENCE_CHARS = 1200;
+const MAX_EMOTION_REFERENCE_LENGTH = 500;
+
+/** 情绪状态段落；当前情绪没有参考时回退到默认情绪 */
 function buildEmotionSection(ctx: DynamicPromptContext): string {
   const emotions = ctx.config.emotion?.emotions || {};
   const defaultEmotionCandidate =
@@ -780,8 +781,11 @@ function buildEmotionSection(ctx: DynamicPromptContext): string {
   const defaultEmotion = availableEmotions.includes(defaultEmotionCandidate)
     ? defaultEmotionCandidate
     : "default";
-  const currentEmotion =
-    normalizeEmotionName(ctx.currentEmotion) || defaultEmotion;
+  const currentEmotionCandidate = normalizeEmotionName(ctx.currentEmotion);
+  // 主题切换后旧情绪可能已不存在
+  const currentEmotion = availableEmotions.includes(currentEmotionCandidate)
+    ? currentEmotionCandidate
+    : defaultEmotion;
 
   const lines = [
     "## 情绪",
@@ -794,28 +798,42 @@ function buildEmotionSection(ctx: DynamicPromptContext): string {
     );
   }
 
-  if (currentEmotion !== "default") {
-    const currentExamples = normalizeEmotionExamples(
-      emotions[currentEmotion]?.examples,
+  const currentExamples = normalizeEmotionExamples(
+    emotions[currentEmotion]?.examples,
+  );
+  const fallbackExamples = normalizeEmotionExamples(
+    emotions[defaultEmotion]?.examples,
+  );
+  const examples = pickEmotionReferences(
+    currentExamples.length > 0 ? currentExamples : fallbackExamples,
+  );
+
+  if (examples.length > 0) {
+    lines.push(
+      "### 角色发言参考",
+      "下面这些句子只用来参考语气和句式结构，不是要回复的内容：",
+      examples.map((example) => `- ${example}`).join("\n"),
+      "你这次要发给用户的话，要尽可能贴合上面参考的语气和结构（句子的长短、停顿、标点、口气），但不要出现参考里的原词原句，也不要直接把参考句子发出去；只要读起来像同一个角色说的新句子就可以。",
     );
-    const fallbackExamples = normalizeEmotionExamples(
-      emotions[defaultEmotion]?.examples,
-    );
-    const examples = (
-      currentExamples.length > 0 ? currentExamples : fallbackExamples
-    )
-      .filter((example) => example.length <= 40)
-      .slice(0, 2);
-    if (examples.length > 0) {
-      lines.push(
-        "不要照抄例句，只借一点语气：",
-        examples.map((example) => `- ${example}`).join("\n"),
-      );
-    }
   }
 
-  lines.push("- 不要为了表现情绪而拉长句子或改标点；一条消息最多一个语气词。");
+  lines.push(
+    "- 参考只用于语气和句式，内容仍要接住对方的话；不要为了贴合而硬堆语气词。",
+  );
   return lines.join("\n");
+}
+
+function pickEmotionReferences(examples: string[]): string[] {
+  const picked: string[] = [];
+  let totalChars = 0;
+  for (const example of examples) {
+    if (picked.length >= MAX_EMOTION_REFERENCES) break;
+    if (example.length > MAX_EMOTION_REFERENCE_LENGTH) continue;
+    if (totalChars + example.length > MAX_EMOTION_REFERENCE_CHARS) continue;
+    picked.push(example);
+    totalChars += example.length;
+  }
+  return picked;
 }
 
 function normalizeEmotionName(value: unknown): string {
