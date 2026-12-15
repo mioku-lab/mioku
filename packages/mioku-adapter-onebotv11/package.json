@@ -6,6 +6,11 @@
   "keywords": [
     "mioku"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mioku-lab/mioku.git",
+    "directory": "packages/mioku-adapter-onebotv11"
+  },
   "engines": {
     "node": ">= 22.18.0"
   },

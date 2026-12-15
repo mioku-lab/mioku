@@ -1,0 +1,67 @@
+name: Publish packages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-packages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish changed packages to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Plan npm publishes
+        id: plan
+        run: node .github/scripts/release.mjs plan --skip mioku --out .release-plan.json
+
+      - name: Build pending packages
+        if: steps.plan.outputs.count != '0'
+        run: node .github/scripts/release.mjs build --plan .release-plan.json
+
+      - name: Publish to npm
+        if: steps.plan.outputs.count != '0'
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NPM_TOKEN:-}" ]; then
+            echo "::error::NPM_TOKEN is not configured; add it under Settings > Secrets and variables > Actions"
+            exit 1
+          fi
+          printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" >"$HOME/.npmrc"
+          node .github/scripts/release.mjs publish --plan .release-plan.json
+
+      - name: Summary
+        if: always()
+        env:
+          COUNT: ${{ steps.plan.outputs.count }}
+        run: |
+          {
+            echo "### Publish packages"
+            echo
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Commit | \`${GITHUB_SHA::7}\` |"
+            echo "| Pending packages | ${COUNT:-not computed} |"
+            echo
+            echo "> The mioku framework is published by the Release workflow on tag pushes"
+          } >>"$GITHUB_STEP_SUMMARY"
