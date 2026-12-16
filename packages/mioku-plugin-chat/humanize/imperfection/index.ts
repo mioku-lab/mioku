@@ -4,7 +4,7 @@ import { applyTypo } from "./mutate";
 
 export interface AppliedImperfection {
   text: string;
-  /** 紧跟其后要补发的正确文字 */
+  /** 紧跟其后要重发的正确原句 */
   correction?: string;
 }
 
@@ -14,7 +14,7 @@ export interface ImperfectionPlan {
   apply(text: string): AppliedImperfection;
 }
 
-/** 拟人引擎的不完美模拟：发送前按概率改字，并按概率补发正确的字 */
+/** 拟人引擎的不完美模拟：发送前按概率改字，并按概率重发正确原句 */
 export class ImperfectionAgent {
   createPlan(
     config: ChatConfig,
@@ -45,9 +45,9 @@ export class ImperfectionAgent {
 
         const correctionText =
           correctionEnabled &&
-          result.mistake.fragment &&
+          result.mistake.correction &&
           rng() < correctionProbability
-            ? result.mistake.fragment
+            ? result.mistake.correction
             : undefined;
         return { text: result.text, correction: correctionText };
       },

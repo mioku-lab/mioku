@@ -87,28 +87,6 @@ export const CHAR_TYPOS: Readonly<Record<string, readonly string[]>> = {
   药: ["要"],
 };
 
-/** 漏字时优先干掉这些虚词，语义损失最小 */
-export const DROP_CANDIDATES: ReadonlySet<string> = new Set([
-  "的",
-  "了",
-  "是",
-  "在",
-  "就",
-  "都",
-  "也",
-  "还",
-  "这",
-  "那",
-  "个",
-  "吧",
-  "呢",
-  "啊",
-  "呀",
-  "吗",
-  "地",
-  "得",
-]);
-
 /** 叠字优先发生在这些字上，看起来像手快连按 */
 export const DUP_CANDIDATES: ReadonlySet<string> = new Set([
   "我",
@@ -155,29 +133,3 @@ export const SKIP_MESSAGE_RE = /<MARKDOWN>|<\/MARKDOWN>|```/i;
 /** 这一行不像普通聊天文本，或有发送协议标记 */
 export const SKIP_LINE_RE =
   /(?:https?:\/\/|www\.|```|`|\[(?:at|reply|poke|audio|emotion):|^\s*[-*#>/|]|^\s*\d+[.)、])/i;
-
-/** 纠正单字时优先补全成这些常用词 */
-export const EXTRA_TYPO_WORDS: readonly string[] = [
-  "一份",
-  "座位",
-  "未来",
-  "味道",
-  "进入",
-  "我们",
-  "你们",
-  "他们",
-  "她们",
-  "它们",
-  "那个",
-  "哪个",
-  "什么",
-  "怎么",
-  "所以",
-  "但是",
-  "如果",
-  "虽然",
-  "可能",
-  "在吗",
-  "好吧",
-  "走吧",
-];
