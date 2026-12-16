@@ -87,28 +87,6 @@ export const CHAR_TYPOS: Readonly<Record<string, readonly string[]>> = {
   药: ["要"],
 };
 
-/** 漏字时优先干掉这些虚词，语义损失最小 */
-export const DROP_CANDIDATES: ReadonlySet<string> = new Set([
-  "的",
-  "了",
-  "是",
-  "在",
-  "就",
-  "都",
-  "也",
-  "还",
-  "这",
-  "那",
-  "个",
-  "吧",
-  "呢",
-  "啊",
-  "呀",
-  "吗",
-  "地",
-  "得",
-]);
-
 /** 叠字优先发生在这些字上，看起来像手快连按 */
 export const DUP_CANDIDATES: ReadonlySet<string> = new Set([
   "我",

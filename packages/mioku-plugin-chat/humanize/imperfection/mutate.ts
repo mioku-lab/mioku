@@ -1,7 +1,6 @@
 import {
   CHAR_TYPOS,
   DUP_CANDIDATES,
-  DROP_CANDIDATES,
   EXTRA_TYPO_WORDS,
   PHRASE_TYPOS,
   SKIP_LINE_RE,
@@ -9,13 +8,7 @@ import {
   SWAP_CANDIDATES,
 } from "./dictionary";
 
-export type TypoKind =
-  | "phrase"
-  | "char"
-  | "drop"
-  | "duplicate"
-  | "swap"
-  | "latin";
+export type TypoKind = "phrase" | "char" | "duplicate" | "swap" | "latin";
 
 export interface TypoMistake {
   kind: TypoKind;
@@ -71,6 +64,7 @@ export function applyTypo(
     const candidates = buildCandidates(lines[index], rng);
     if (candidates.length === 0) continue;
     const picked = pickWeighted(candidates, rng);
+    if (picked.line === lines[index]) continue;
     const nextLines = [...lines];
     nextLines[index] = picked.line;
     return {
@@ -124,19 +118,6 @@ function buildCandidates(line: string, rng: () => number): Candidate[] {
 
   for (let i = 0; i < chars.length; i += 1) {
     if (covered.has(i)) continue;
-    if (!DROP_CANDIDATES.has(chars[i])) continue;
-    const next = [...chars];
-    next.splice(i, 1);
-    candidates.push({
-      line: next.join(""),
-      kind: "drop",
-      fragment: chars[i],
-      weight: 1,
-    });
-  }
-
-  for (let i = 0; i < chars.length; i += 1) {
-    if (covered.has(i)) continue;
     if (i === 0 || !DUP_CANDIDATES.has(chars[i])) continue;
     const next = [...chars];
     next.splice(i + 1, 0, chars[i]);
@@ -150,6 +131,7 @@ function buildCandidates(line: string, rng: () => number): Candidate[] {
 
   for (let i = 0; i < chars.length - 1; i += 1) {
     if (covered.has(i) || covered.has(i + 1)) continue;
+    if (chars[i] === chars[i + 1]) continue;
     const pair = chars[i] + chars[i + 1];
     if (!isCjk(chars[i]) || !isCjk(chars[i + 1])) continue;
     if (!SWAP_CANDIDATES.has(chars[i]) && !SWAP_CANDIDATES.has(chars[i + 1])) {
@@ -170,7 +152,7 @@ function buildCandidates(line: string, rng: () => number): Candidate[] {
     const word = match[0];
     if (word.length < 4 || word === word.toUpperCase()) continue;
     const mutated = mutateLatin(word, rng);
-    if (!mutated) continue;
+    if (!mutated || mutated === word) continue;
     const start = match.index ?? 0;
     candidates.push({
       line: `${line.slice(0, start)}${mutated}${line.slice(start + word.length)}`,
@@ -180,7 +162,7 @@ function buildCandidates(line: string, rng: () => number): Candidate[] {
     });
   }
 
-  return candidates;
+  return candidates.filter((candidate) => candidate.line !== line);
 }
 
 function mutateLatin(word: string, rng: () => number): string | null {
