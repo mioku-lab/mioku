@@ -1,18 +1,26 @@
 import {
   CHAR_TYPOS,
   DUP_CANDIDATES,
+  DROP_CANDIDATES,
+  EXTRA_TYPO_WORDS,
   PHRASE_TYPOS,
   SKIP_LINE_RE,
   SKIP_MESSAGE_RE,
   SWAP_CANDIDATES,
 } from "./dictionary";
 
-export type TypoKind = "phrase" | "char" | "duplicate" | "swap" | "latin";
+export type TypoKind =
+  | "phrase"
+  | "char"
+  | "drop"
+  | "duplicate"
+  | "swap"
+  | "latin";
 
 export interface TypoMistake {
   kind: TypoKind;
-  /** 正确原句，直接重发出去 */
-  correction: string;
+  /** 正确的字或词，直接补发出去 */
+  fragment: string;
 }
 
 export interface TypoResult {
@@ -27,12 +35,17 @@ export interface TypoOptions {
 interface Candidate {
   line: string;
   kind: TypoKind;
+  fragment: string;
   weight: number;
 }
 
 const VISIBLE_RE = /[\p{L}\p{N}]/u;
 const MUTABLE_RE = /[\u4e00-\u9fff]|[A-Za-z]{4,}/;
 const LATIN_RUN_RE = /[A-Za-z]+/g;
+const COMMON_WORDS = new Set<string>([
+  ...PHRASE_TYPOS.map(([from]) => from),
+  ...EXTRA_TYPO_WORDS,
+]);
 
 /** 按概率给一条即将发出的消息植入一个错字 */
 export function applyTypo(
@@ -58,12 +71,11 @@ export function applyTypo(
     const candidates = buildCandidates(lines[index], rng);
     if (candidates.length === 0) continue;
     const picked = pickWeighted(candidates, rng);
-    if (picked.line === lines[index]) continue;
     const nextLines = [...lines];
     nextLines[index] = picked.line;
     return {
       text: nextLines.join("\n"),
-      mistake: { kind: picked.kind, correction: lines[index] },
+      mistake: { kind: picked.kind, fragment: picked.fragment },
     };
   }
 
@@ -89,6 +101,7 @@ function buildCandidates(line: string, rng: () => number): Candidate[] {
       candidates.push({
         line: next.join(""),
         kind: "phrase",
+        fragment: from,
         weight: 5,
       });
     }
@@ -104,7 +117,21 @@ function buildCandidates(line: string, rng: () => number): Candidate[] {
     candidates.push({
       line: next.join(""),
       kind: "char",
+      fragment: charFragment(chars, i),
       weight: 3,
+    });
+  }
+
+  for (let i = 0; i < chars.length; i += 1) {
+    if (covered.has(i)) continue;
+    if (!DROP_CANDIDATES.has(chars[i])) continue;
+    const next = [...chars];
+    next.splice(i, 1);
+    candidates.push({
+      line: next.join(""),
+      kind: "drop",
+      fragment: chars[i],
+      weight: 1,
     });
   }
 
@@ -116,13 +143,14 @@ function buildCandidates(line: string, rng: () => number): Candidate[] {
     candidates.push({
       line: next.join(""),
       kind: "duplicate",
+      fragment: charFragment(chars, i),
       weight: 0.75,
     });
   }
 
   for (let i = 0; i < chars.length - 1; i += 1) {
     if (covered.has(i) || covered.has(i + 1)) continue;
-    if (chars[i] === chars[i + 1]) continue;
+    const pair = chars[i] + chars[i + 1];
     if (!isCjk(chars[i]) || !isCjk(chars[i + 1])) continue;
     if (!SWAP_CANDIDATES.has(chars[i]) && !SWAP_CANDIDATES.has(chars[i + 1])) {
       continue;
@@ -133,6 +161,7 @@ function buildCandidates(line: string, rng: () => number): Candidate[] {
     candidates.push({
       line: next.join(""),
       kind: "swap",
+      fragment: pair,
       weight: 0.75,
     });
   }
@@ -141,11 +170,12 @@ function buildCandidates(line: string, rng: () => number): Candidate[] {
     const word = match[0];
     if (word.length < 4 || word === word.toUpperCase()) continue;
     const mutated = mutateLatin(word, rng);
-    if (!mutated || mutated === word) continue;
+    if (!mutated) continue;
     const start = match.index ?? 0;
     candidates.push({
       line: `${line.slice(0, start)}${mutated}${line.slice(start + word.length)}`,
       kind: "latin",
+      fragment: word,
       weight: 2,
     });
   }
@@ -169,6 +199,21 @@ function mutateLatin(word: string, rng: () => number): string | null {
   const i = Math.floor(rng() * chars.length);
   chars.splice(i, 0, chars[i]);
   return chars.join("");
+}
+
+function charFragment(chars: string[], index: number): string {
+  const current = chars[index];
+  const left = index > 0 ? chars[index - 1] : "";
+  const right = index < chars.length - 1 ? chars[index + 1] : "";
+  const rightPair = `${current}${right}`;
+  if (isCjk(current) && isCjk(right) && COMMON_WORDS.has(rightPair)) {
+    return rightPair;
+  }
+  const leftPair = `${left}${current}`;
+  if (isCjk(left) && isCjk(current) && COMMON_WORDS.has(leftPair)) {
+    return leftPair;
+  }
+  return current;
 }
 
 function matchesAt(chars: string[], target: string[], at: number): boolean {

@@ -106,7 +106,7 @@ export interface TypoConfig {
 /** 自我纠正配置 */
 export interface SelfCorrectionConfig {
   enabled: boolean;
-  /** 出现错字后重发正确原句的概率 (0-1) */
+  /** 出现错字后补发正确文字的概率 (0-1) */
   probability: number;
 }
 
