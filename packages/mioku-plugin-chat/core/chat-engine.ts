@@ -10,6 +10,7 @@ import { isPseudoHumanEnabled } from "../humanize";
 import type { SkillSessionManager } from "../manage/skill-session";
 import { buildStructuredUserMessages } from "../manage/group-structured-history";
 import { mainModelSupportsVision } from "../utils/model";
+import { contentText } from "./model-content";
 import { isRecord } from "../utils/record";
 import { createTools } from "./tools";
 import {
@@ -77,6 +78,10 @@ export async function runChat(
   const { config, sessionId, aiService } = toolCtx;
   const log = toolCtx.ctx.logger;
   const pseudoHuman = isPseudoHumanEnabled(config);
+  const imperfection =
+    prompt.replyType === "notice"
+      ? undefined
+      : humanize.imperfection.createPlan(config);
 
   const { tools: chatTools } = createTools(toolCtx, skillManager);
   const activeSkillsInfo = skillManager.getActiveSkillsInfo(
@@ -96,28 +101,6 @@ export async function runChat(
     triggerSkillRole: toolCtx.triggerSkillRole,
     emojiAgent: humanize.emojiAgent,
   });
-  const dynamicUserContext = buildDynamicUserContext({
-    ...prompt,
-    config,
-    chatHistory: history,
-    targetMessage,
-    currentEmotion: pseudoHuman
-      ? undefined
-      : humanize.emotionAgent.getCurrent(sessionId).current,
-    activeSkillsInfo: activeSkillsInfo || undefined,
-  });
-
-  log.info(
-    `[chat-engine] Session ${sessionId} | target: ${targetMessage.userName}(${targetMessage.userId}): "${targetMessage.content}"`,
-  );
-  if (config.debug) {
-    log.info("[chat-engine] === Static System Prompt ===");
-    log.info(staticPrompt);
-    log.info("[chat-engine] === Dynamic User Context ===");
-    log.info(dynamicUserContext);
-    log.info("[chat-engine] === End Prompts ===");
-  }
-
   const structured =
     toolCtx.groupId && turn.structuredHistory?.currentUserInputs.length
       ? turn.structuredHistory
@@ -128,6 +111,68 @@ export async function runChat(
   const currentUserMessages = structured
     ? buildStructuredUserMessages(structured.currentUserInputs)
     : [];
+
+  const excludeHistoryMessageIds = new Set<string>();
+  if (structured) {
+    for (const input of structured.currentUserInputs) {
+      const id = String(input.messageId ?? "").trim();
+      if (id) excludeHistoryMessageIds.add(id);
+    }
+  }
+  let excludeHistoryAfter: number | undefined;
+  for (const message of cachedHistory) {
+    if (message.role !== "user") continue;
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : contentText(message.content);
+    const match = text.match(
+      /^Time:\s*(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/m,
+    );
+    if (!match) continue;
+    const timestamp = new Date(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3]),
+      Number(match[4]),
+      Number(match[5]),
+      Number(match[6]),
+    ).getTime();
+    if (!Number.isFinite(timestamp)) continue;
+    excludeHistoryAfter =
+      excludeHistoryAfter === undefined
+        ? timestamp
+        : Math.min(excludeHistoryAfter, timestamp);
+  }
+  const targetContentIncluded = Boolean(structured);
+
+  const dynamicUserContext = buildDynamicUserContext({
+    ...prompt,
+    config,
+    chatHistory: history,
+    targetMessage,
+    targetContentIncluded,
+    excludeHistoryMessageIds,
+    excludeHistoryAfter,
+    currentEmotion: pseudoHuman
+      ? undefined
+      : humanize.emotionAgent.getCurrent(sessionId).current,
+    activeSkillsInfo: activeSkillsInfo || undefined,
+  });
+
+  log.info(
+    `[chat-engine] Session ${sessionId} | target: ${targetMessage.userName}(${targetMessage.userId}): "${targetMessage.content}"`,
+  );
+  if (config.debug) {
+    log.info(
+      `[chat-engine] context: cachedHistory=${cachedHistory.length} currentUserMessages=${currentUserMessages.length} excludeAfter=${excludeHistoryAfter ?? "none"}`,
+    );
+    log.info("[chat-engine] === Static System Prompt ===");
+    log.info(staticPrompt);
+    log.info("[chat-engine] === Dynamic User Context ===");
+    log.info(dynamicUserContext);
+    log.info("[chat-engine] === End Prompts ===");
+  }
   const directImageUrls = mainModelSupportsVision(aiService, config.model)
     ? toolCtx.pendingImageUrls
     : undefined;
@@ -143,6 +188,7 @@ export async function runChat(
       dynamicUserContext,
       targetMessage,
       currentUserMessages,
+      targetInDynamic: !targetContentIncluded,
       imageUrls: directImageUrls,
     }).filter((message) => message.role !== "system"),
   );
@@ -161,7 +207,11 @@ export async function runChat(
   const stream =
     config.stream && onTextContent
       ? createReplyStream(async (text, _unitIndex, sentIndex) => {
-          const messageId = await onTextContent(text, sentIndex);
+          const applied = imperfection?.apply(text) ?? { text };
+          const outgoing = applied.correction
+            ? `${applied.text}\n${applied.correction}`
+            : applied.text;
+          const messageId = await onTextContent(outgoing, sentIndex);
           (toolCtx.sentMessageIndices ??= new Set<number>()).add(sentIndex);
           if (messageId) {
             (toolCtx.sentMessageIds ??= new Map<number, string>()).set(
@@ -169,6 +219,7 @@ export async function runChat(
               messageId,
             );
           }
+          return outgoing;
         })
       : undefined;
   const webBudget = createWebToolBudget(config.searxng.maxSearchCount);
@@ -182,6 +233,7 @@ export async function runChat(
         targetMessage,
         cachedHistory,
         currentUserMessages,
+        targetInDynamic: !targetContentIncluded,
         imageUrls: modelImageUrls,
       }),
       usageContext,
@@ -290,15 +342,24 @@ export async function runChat(
   const finalMessages = mergeQuoteMarkerUnits(
     splitOutgoingUnits(finalText),
   ).filter((unit) => unit.trim() && unit.trim() !== "---");
-  const outgoingMessages =
-    stream && stream.sent.length > 0 ? [...stream.sent] : finalMessages;
+  let outgoingMessages: string[];
+  if (stream && stream.sent.length > 0) {
+    outgoingMessages = [...stream.sent];
+  } else {
+    outgoingMessages = [];
+    for (const message of finalMessages) {
+      const applied = imperfection?.apply(message) ?? { text: message };
+      outgoingMessages.push(applied.text);
+      if (applied.correction) outgoingMessages.push(applied.correction);
+    }
+  }
   aiService.finalizeUsage?.(usageId, {
     sentUserMessages: 1,
     sentAssistantMessages: outgoingMessages.length,
   });
 
   log.info(
-    `[chat-engine] Session ${sessionId} done | ${finalMessages.length} msg(s), ${allToolCalls.length} tool call(s)`,
+    `[chat-engine] Session ${sessionId} done | ${outgoingMessages.length} msg(s), ${allToolCalls.length} tool call(s)`,
   );
 
   persistStructuredHistory(
@@ -306,7 +367,7 @@ export async function runChat(
     sessionId,
     response.turnMessages,
     currentUserMessages,
-    finalMessages,
+    outgoingMessages,
   );
 
   return {

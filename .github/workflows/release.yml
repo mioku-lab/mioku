@@ -1,0 +1,130 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Plan and build only; skip npm publish and GitHub Release
+        type: boolean
+        default: false
+      skip_main_check:
+        description: Allow a tag that is not on main (testing only)
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+
+env:
+  TAG: ${{ github.ref_name }}
+  DRY_RUN: ${{ inputs.dry_run || 'false' }}
+  ALLOW_BRANCH: ${{ inputs.skip_main_check || 'false' }}
+
+jobs:
+  release:
+    name: Publish framework and create release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Fetch main for branch check
+        run: git fetch --no-tags --quiet origin main
+
+      - name: Verify tag against framework version
+        run: node .github/scripts/release.mjs verify --tag "$TAG"
+
+      - name: Check release notes
+        run: |
+          if [ -f "release-notes/$TAG.md" ]; then
+            echo "Using release-notes/$TAG.md as release body"
+          else
+            echo "::warning title=Missing release notes::release-notes/$TAG.md does not exist; the release body will be empty"
+          fi
+
+      - name: Plan npm publish
+        id: plan
+        run: node .github/scripts/release.mjs plan --only mioku --out .release-plan.json
+
+      - name: Build pending packages
+        if: steps.plan.outputs.count != '0'
+        run: node .github/scripts/release.mjs build --plan .release-plan.json
+
+      - name: Publish to npm
+        if: env.DRY_RUN != 'true' && steps.plan.outputs.count != '0'
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NPM_TOKEN:-}" ]; then
+            echo "::error::NPM_TOKEN is not configured; add it under Settings > Secrets and variables > Actions"
+            exit 1
+          fi
+          printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" >"$HOME/.npmrc"
+          node .github/scripts/release.mjs publish --plan .release-plan.json
+
+      - name: Create GitHub Release
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping"
+            echo "> Release $TAG already exists; only unpublished packages were retried." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          args=(--title "Mioku $TAG" --verify-tag)
+          if [[ "$TAG" == *-* ]]; then
+            args+=(--prerelease --latest=false)
+          fi
+          if [[ -f "release-notes/$TAG.md" ]]; then
+            args+=(--notes-file "release-notes/$TAG.md")
+          else
+            : >"$RUNNER_TEMP/release-body.md"
+            args+=(--notes-file "$RUNNER_TEMP/release-body.md")
+          fi
+          gh release create "$TAG" "${args[@]}"
+
+      - name: Summary
+        if: always()
+        env:
+          COUNT: ${{ steps.plan.outputs.count }}
+        run: |
+          {
+            echo "### Release $TAG"
+            echo
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Tag | \`$TAG\` |"
+            echo "| Pending packages | ${COUNT:-not computed} |"
+            if [ -f "release-notes/$TAG.md" ]; then
+              echo "| Release notes | release-notes/$TAG.md |"
+            else
+              echo "| Release notes | missing; body is empty |"
+            fi
+            echo "| Dry run | $DRY_RUN |"
+            echo
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "> Dry run: planned and built only; nothing was published and no release was created"
+            fi
+            echo "> Other packages are published by the Publish packages workflow on pushes to main"
+          } >>"$GITHUB_STEP_SUMMARY"

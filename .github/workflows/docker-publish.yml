@@ -5,12 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       flavor:
-        description: 构建哪个变体
+        description: Which flavor to build
         type: choice
         options: [all, full, slim]
         default: all
       push:
-        description: 本次是否推送镜像（仍需 DOCKER_PUBLISH=true）
+        description: Push images in this run (still requires DOCKER_PUBLISH=true)
         type: boolean
         default: false
 
@@ -24,18 +24,18 @@ permissions:
 
 jobs:
   image:
-    name: 构建镜像
+    name: Build images
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
-      - name: 脚本语法检查
+      - name: Check script syntax
         run: |
           set -euo pipefail
           for file in docker/entrypoint.sh docker/build.sh; do bash -n "$file"; done
 
-      - name: 解析版本与发布开关
+      - name: Resolve version and publish switch
         id: meta
         env:
           EVENT: ${{ github.event_name }}
@@ -53,7 +53,7 @@ jobs:
             VERSION="${VERSION:-latest}"
           fi
 
-          # 只有总开关打开，并且（tag 推送 或 手动勾选推送）时才真的发布
+          # Only push when the global switch is on and this is a tag push or a manual push request
           PUSH=false
           if [ "$SWITCH" = "true" ] && { [ "$EVENT" = "push" ] || [ "$REQUEST_PUSH" = "true" ]; }; then
             PUSH=true
@@ -69,17 +69,17 @@ jobs:
             echo "images=$IMAGES"
             echo "push=$PUSH"
           } >>"$GITHUB_OUTPUT"
-          echo "版本=$VERSION 镜像=$IMAGES 发布=$PUSH 开关=${SWITCH:-<未设置>}"
+          echo "version=$VERSION images=$IMAGES push=$PUSH switch=${SWITCH:-<unset>}"
 
-      - name: 准备 QEMU（多架构模拟）
+      - name: Set up QEMU (multi-arch emulation)
         if: steps.meta.outputs.push == 'true'
         uses: docker/setup-qemu-action@v3
 
-      - name: 准备 buildx
+      - name: Set up buildx
         if: steps.meta.outputs.push == 'true'
         uses: docker/setup-buildx-action@v3
 
-      - name: 登录 ghcr.io
+      - name: Log in to ghcr.io
         if: steps.meta.outputs.push == 'true'
         uses: docker/login-action@v3
         with:
@@ -87,14 +87,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 登录 Docker Hub
+      - name: Log in to Docker Hub
         if: steps.meta.outputs.push == 'true' && vars.DOCKERHUB_IMAGE != ''
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: 构建镜像（按开关决定是否推送）
+      - name: Build images (push controlled by switch)
         env:
           IMAGE: ${{ steps.meta.outputs.images }}
           VERSION: ${{ steps.meta.outputs.version }}
@@ -105,11 +105,11 @@ jobs:
           if [ "$PUSH" = "true" ]; then
             ./docker/build.sh "$FLAVOR" --push --platform linux/amd64,linux/arm64
           else
-            # 关闭发布时只在本机验证单架构能构建出来
+            # Without publish, only verify a single-arch build locally
             ./docker/build.sh "$FLAVOR"
           fi
 
-      - name: 结果摘要
+      - name: Summary
         if: always()
         env:
           VERSION: ${{ steps.meta.outputs.version }}
@@ -118,16 +118,16 @@ jobs:
           FLAVOR: ${{ inputs.flavor || 'all' }}
         run: |
           {
-            echo "### Docker 镜像"
+            echo "### Docker images"
             echo
-            echo "| 项 | 值 |"
+            echo "| Item | Value |"
             echo "|---|---|"
-            echo "| 变体 | $FLAVOR |"
-            echo "| 框架版本 | $VERSION |"
-            echo "| 发布 | $PUSH |"
-            echo "| 镜像名 | $IMAGES |"
+            echo "| Flavor | $FLAVOR |"
+            echo "| Framework version | $VERSION |"
+            echo "| Push | $PUSH |"
+            echo "| Images | $IMAGES |"
             echo
             if [ "$PUSH" != "true" ]; then
-              echo "> 发布开关未打开（Settings → Variables → DOCKER_PUBLISH），本次只做了构建验证"
+              echo "> DOCKER_PUBLISH is not enabled; this run only verified the build"
             fi
           } >>"$GITHUB_STEP_SUMMARY"

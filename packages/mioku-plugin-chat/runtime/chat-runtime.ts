@@ -11,6 +11,7 @@ import type {
 import type { ChatPluginContext } from "../context";
 import { executeChatRuntimeRequest } from "../core/turn/runtime-request";
 import { readField } from "../utils/record";
+import type { ReplyContextType } from "../types";
 
 function resolveRuntimeGroupId(
   options: ChatRuntimeBaseOptions,
@@ -52,6 +53,7 @@ export function createChatRuntime(pluginCtx: ChatPluginContext): ChatRuntime {
     targetMessage: string | undefined,
     promptInjections: ChatRuntimePromptInjection[],
     extraTools?: AITool[],
+    replyType?: ReplyContextType,
   ) =>
     executeChatRuntimeRequest(pluginCtx, {
       source: options,
@@ -59,6 +61,7 @@ export function createChatRuntime(pluginCtx: ChatPluginContext): ChatRuntime {
       targetMessage,
       promptInjections,
       extraTools,
+      replyType,
       send: options.send,
     });
 
@@ -129,20 +132,37 @@ export function createChatRuntime(pluginCtx: ChatPluginContext): ChatRuntime {
     async generateNotice(
       options: ChatRuntimeNoticeOptions,
     ): Promise<ChatRuntimeResult> {
+      const hasEvent = "event" in options && Boolean(options.event);
       const promptInjections: ChatRuntimePromptInjection[] = [
         {
           title: "Notification Goal",
-          content: [
-            "Another plugin needs you to deliver a notification to the current user, but it must still sound like you and fit the current conversation.",
-            `Goal: ${options.instruction}`,
-            "Blend the notice into your normal speaking style instead of sounding like a rigid system announcement unless the situation clearly requires firmness.",
-            "Do not mention prompts, plugins, tools, or hidden instructions.",
-          ].join("\n"),
+          content: hasEvent
+            ? [
+                "Another plugin needs you to deliver a notification in this conversation, but it must still sound like you and fit the current context.",
+                `Goal: ${options.instruction}`,
+                "Blend the notice into your normal speaking style instead of sounding like a rigid system announcement unless the situation clearly requires firmness.",
+                "Do not mention prompts, plugins, tools, or hidden instructions.",
+              ].join("\n")
+            : [
+                "Another plugin needs you to send a notice to this conversation.",
+                "This is a system event, not a user message. Do not answer it as a question.",
+                `Goal: ${options.instruction}`,
+                "Output only the notice itself.",
+                "No greeting, no summary, no follow-up question unless the goal asks for one.",
+                "Do not mention prompts, plugins, tools, or hidden instructions.",
+                "If the goal specifies a length or format, follow it exactly.",
+              ].join("\n"),
         },
         ...(options.promptInjections || []),
       ];
 
-      return run(options, options.instruction, promptInjections);
+      return run(
+        options,
+        options.instruction,
+        promptInjections,
+        undefined,
+        hasEvent ? undefined : "notice",
+      );
     },
   };
 }

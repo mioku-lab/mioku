@@ -33,14 +33,21 @@ function shorten(text: string, max: number): string {
   return `${flat.slice(0, Math.max(1, max - 1))}…`;
 }
 
-export function formatMemoryLine(item: MemoryItem, includeQuote: boolean): string {
+export function formatMemoryLine(
+  item: MemoryItem,
+  includeQuote: boolean,
+  compact = false,
+): string {
   const who = item.userId ? item.userName || item.userId : "群";
   const kind = KIND_HINT[item.kind] ?? "";
   const prefix = `- ${formatDay(item.updatedAt)} ${who}${kind ? `（${kind}）` : ""}：`;
-  const detail = item.detail ? `；${shorten(item.detail, 90)}` : "";
+  const content = shorten(item.content, compact ? 100 : 160);
+  const detail = !compact && item.detail ? `；${shorten(item.detail, 90)}` : "";
   const quote =
-    includeQuote && item.quote ? `（原话「${shorten(item.quote, 60)}」）` : "";
-  return `${prefix}${shorten(item.content, 160)}${detail}${quote}`;
+    !compact && includeQuote && item.quote
+      ? `（原话「${shorten(item.quote, 60)}」）`
+      : "";
+  return `${prefix}${content}${detail}${quote}`;
 }
 
 export function formatProfileLine(profile: MemberProfile): string {
@@ -62,6 +69,8 @@ export function formatProfileLine(profile: MemberProfile): string {
 export interface RenderOptions {
   maxChars: number;
   includeQuote: boolean;
+  /** 自动注入用紧凑模式：一条一行、不带原话、总长有上限 */
+  compact?: boolean;
   /** 当前说话人的轮廓，优先级最高 */
   speakerProfile?: MemberProfile;
   /** 其他相关成员的轮廓 */
@@ -76,7 +85,10 @@ export function renderMemoryBlock(
   items: MemoryItem[],
   options: RenderOptions,
 ): string {
-  const { maxChars, includeQuote } = options;
+  const { includeQuote, compact = false } = options;
+  const maxChars = compact
+    ? Math.min(options.maxChars, 1600)
+    : options.maxChars;
   if (maxChars <= 0) return "";
 
   const lines: string[] = [];
@@ -105,7 +117,7 @@ export function renderMemoryBlock(
   const memoryHeader = "【记忆】\n";
   const memoryLines: string[] = [];
   for (const item of items) {
-    const line = formatMemoryLine(item, includeQuote);
+    const line = formatMemoryLine(item, includeQuote, compact);
     if (used + memoryHeader.length + line.length + 1 > maxChars) break;
     memoryLines.push(line);
     used += line.length + 1;
@@ -117,7 +129,11 @@ export function renderMemoryBlock(
 
   if (lines.length === 0) return "";
   return [
-    "## 你记得的事（可能过时，只在确实相关时自然地提一句，别硬提）",
+    "## 背景资料（你已经知道，不要复述）",
+    "这些是群里的旧事和人物信息，用来帮你理解语境，不是本轮的话题。",
+    "- 不要主动提起，不要像背档案一样念出来。",
+    "- 只有对方明确问到、或者不说明会误解时，才用一句话带过。",
+    "- 不要用这些资料评价现在的人或事。",
     lines.join("\n"),
   ].join("\n");
 }

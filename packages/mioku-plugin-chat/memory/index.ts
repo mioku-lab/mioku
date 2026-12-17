@@ -170,7 +170,9 @@ export class MemoryEngine {
       if (items.length === 0 && !speakerProfile) return "";
       return renderMemoryBlock(items, {
         maxChars: cfg.injectMaxChars,
-        includeQuote: cfg.sourceTraceback,
+        // 自动注入只给线索；原话留给 .记忆 搜索，避免模型背档案。
+        includeQuote: false,
+        compact: true,
         ...(speakerProfile ? { speakerProfile } : {}),
       });
     })();

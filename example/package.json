@@ -33,6 +33,7 @@
     "mioku-service-netease": "workspace:*",
     "mioku-service-packet": "workspace:*",
     "mioku-service-screenshot": "workspace:*",
+    "mioku-service-vector": "workspace:*",
     "mioku-service-webui": "workspace:*"
   },
   "scripts": {

@@ -78,9 +78,15 @@ export class EmotionAgent {
     const groupId = extractGroupIdFromSession(input.sessionId);
     const cfg = this.getConfig(groupId);
     const current = this.getCurrent(input.sessionId);
-    const intervalMs = Number(cfg.emotion?.updateIntervalMs ?? 60 * 60_000);
+    const configuredInterval = Number(cfg.emotion?.updateIntervalMs);
+    const intervalMs =
+      Number.isFinite(configuredInterval) && configuredInterval > 0
+        ? configuredInterval
+        : 60 * 60_000;
     const shouldRefresh =
-      Boolean(input.force) || current.updatedAt <= 0 || Date.now() - current.updatedAt >= intervalMs;
+      Boolean(input.force) ||
+      current.updatedAt <= 0 ||
+      Date.now() - current.updatedAt >= intervalMs;
 
     if (!shouldRefresh) return current;
 

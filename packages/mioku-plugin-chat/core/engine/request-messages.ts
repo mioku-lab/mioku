@@ -24,11 +24,13 @@ export interface RequestMessageParts {
   targetMessage: TargetMessage;
   cachedHistory?: ChatCompletionMessageParam[];
   currentUserMessages?: ChatCompletionMessageParam[];
+  /** 目标正文是否已经写在 dynamicUserContext 里 */
+  targetInDynamic?: boolean;
   imageUrls?: string[];
 }
 
 function withDynamicContext(dynamicUserContext: string, text: string): string {
-  return `${dynamicUserContext}\n\n---\n\n[User message]\n${text}`;
+  return `${dynamicUserContext}\n\n---\n\n${text}`;
 }
 
 export function buildRequestMessages(
@@ -40,8 +42,11 @@ export function buildRequestMessages(
     targetMessage,
     cachedHistory = [],
     currentUserMessages = [],
+    targetInDynamic = true,
     imageUrls,
   } = parts;
+  // system + cachedHistory 保持稳定前缀；动态上下文只挂到最后一条 user 上，
+  // 这样前缀缓存不会被每轮变化的背景块打断。
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: staticPrompt },
     ...cachedHistory,
@@ -49,7 +54,7 @@ export function buildRequestMessages(
 
   if (currentUserMessages.length > 0) {
     messages.push(
-      ...prependDynamicContext(
+      ...attachDynamicToLastUser(
         attachImagesToCurrentUserMessages(currentUserMessages, imageUrls),
         dynamicUserContext,
         Boolean(imageUrls?.length),
@@ -58,10 +63,9 @@ export function buildRequestMessages(
     return messages;
   }
 
-  const userText = withDynamicContext(
-    dynamicUserContext,
-    targetMessage.content || "",
-  );
+  const userText = targetInDynamic
+    ? dynamicUserContext
+    : withDynamicContext(dynamicUserContext, targetMessage.content || "");
   if (!imageUrls?.length) {
     messages.push({ role: "user", content: userText });
     return messages;
@@ -74,33 +78,34 @@ export function buildRequestMessages(
   return messages;
 }
 
-function prependDynamicContext(
+function attachDynamicToLastUser(
   messages: ChatCompletionMessageParam[],
   dynamicUserContext: string,
   hasImages: boolean,
 ): ChatCompletionMessageParam[] {
-  const first = messages[0];
-  if (!first || first.role !== "user") return messages;
+  const lastIndex = messages.length - 1;
+  const last = messages[lastIndex];
+  if (!last || last.role !== "user") return messages;
 
   const result = [...messages];
-  if (typeof first.content === "string") {
-    result[0] = {
+  if (typeof last.content === "string") {
+    result[lastIndex] = {
       role: "user",
-      content: withDynamicContext(dynamicUserContext, first.content),
+      content: withDynamicContext(dynamicUserContext, last.content),
     };
     return result;
   }
 
   const text = withDynamicContext(
     dynamicUserContext,
-    contentText(first.content),
+    contentText(last.content),
   );
   if (hasImages) {
-    const content = [...first.content];
+    const content = [...last.content];
     content[0] = textPart(text);
-    result[0] = { role: "user", content };
+    result[lastIndex] = { role: "user", content };
   } else {
-    result[0] = { role: "user", content: text };
+    result[lastIndex] = { role: "user", content: text };
   }
   return result;
 }
@@ -127,7 +132,11 @@ export function persistStructuredHistory(
       (content): ChatCompletionMessageParam => ({ role: "assistant", content }),
     ),
   ];
-  structuredHistory.manager.append(sessionId, messages, structuredHistory.ttlMs);
+  structuredHistory.manager.append(
+    sessionId,
+    messages,
+    structuredHistory.ttlMs,
+  );
 }
 
 function isPlainAssistantMessage(message: ChatCompletionMessageParam): boolean {

@@ -4,7 +4,9 @@ import type {
   EmotionConfig,
   PseudoHumanConfig,
   ReplyStyleConfig,
+  SelfCorrectionConfig,
   TopicConfig,
+  TypoConfig,
   EmojiConfig,
   ExpressionConfig,
   RetentionConfig,
@@ -21,6 +23,8 @@ export const PERSONALIZATION_CONFIG: {
   replyStyleTheme: string;
   emotionTheme: string;
   pseudoHuman: PseudoHumanConfig;
+  typo: TypoConfig;
+  selfCorrection: SelfCorrectionConfig;
   topic: TopicConfig;
   emoji: EmojiConfig;
   expression: ExpressionConfig;
@@ -31,6 +35,18 @@ export const PERSONALIZATION_CONFIG: {
 
   pseudoHuman: {
     enabled: false,
+  },
+
+  typo: {
+    enabled: false,
+    probability: 0.08,
+    maxPerTurn: 1,
+    minChars: 6,
+  },
+
+  selfCorrection: {
+    enabled: false,
+    probability: 0.7,
   },
 
   emotion: {

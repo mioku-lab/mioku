@@ -19,7 +19,13 @@ export type BotRole = "owner" | "admin" | "member";
 export type ConstraintStrength = "low" | "medium" | "high";
 
 /** 回复场景，决定提示词里的回复指引 */
-export type ReplyContextType = "reply" | "comment" | "idle" | "review" | "poked";
+export type ReplyContextType =
+  | "reply"
+  | "comment"
+  | "idle"
+  | "review"
+  | "poked"
+  | "notice";
 
 /** 合并回复的多条消息 */
 export interface ReviewMessages {
@@ -80,6 +86,28 @@ export interface EmotionConfig {
  */
 export interface PseudoHumanConfig {
   enabled: boolean;
+}
+
+/**
+ * 错别字模拟配置
+ *
+ * 按概率在发出前改动一条回复里的一个字，不交给模型决定。
+ */
+export interface TypoConfig {
+  enabled: boolean;
+  /** 每条消息的触发概率 (0-1) */
+  probability: number;
+  /** 一整轮最多制造几处错字 */
+  maxPerTurn: number;
+  /** 短于这个长度的消息不动手 */
+  minChars: number;
+}
+
+/** 自我纠正配置 */
+export interface SelfCorrectionConfig {
+  enabled: boolean;
+  /** 出现错字后补发正确文字的概率 (0-1) */
+  probability: number;
 }
 
 /**
@@ -231,6 +259,10 @@ export interface ChatConfig {
   replyStyleTheme: string;
   /** 伪人模式：停用情绪系统并注入人类模仿指南 */
   pseudoHuman: PseudoHumanConfig;
+  /** 错别字模拟 */
+  typo: TypoConfig;
+  /** 自我纠正 */
+  selfCorrection: SelfCorrectionConfig;
   maxContextTokens: number;
   searxng: SearxngConfig;
   webReader: WebReaderConfig;
@@ -275,7 +307,11 @@ export interface ChatConfig {
 export interface ChatGroupOverrides {
   emoji?: { enabled?: boolean };
   /** 记忆只给必要的开关：敏感群可以整群关掉 */
-  memory?: { enabled?: boolean; recallToolsEnabled?: boolean; indexMessages?: boolean };
+  memory?: {
+    enabled?: boolean;
+    recallToolsEnabled?: boolean;
+    indexMessages?: boolean;
+  };
   expression?: { enabled?: boolean };
   retention?: { enabled?: boolean };
   topic?: { enabled?: boolean };
@@ -283,6 +319,8 @@ export interface ChatGroupOverrides {
   searxng?: { enabled?: boolean };
   webReader?: { enabled?: boolean };
   dynamicDelay?: { enabled?: boolean };
+  typo?: { enabled?: boolean };
+  selfCorrection?: { enabled?: boolean };
   enableMarkdownScreenshot?: boolean;
   enableMediaRecognition?: boolean;
   allowedExternalSkills?: string[];

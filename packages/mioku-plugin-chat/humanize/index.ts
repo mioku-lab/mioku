@@ -3,6 +3,8 @@ export { EmotionAgent } from "./emotion-agent";
 export { TopicTracker } from "./topic";
 export { ExpressionSampler } from "./style-samples";
 export { pickReplyStyle } from "./utils";
+export { ImperfectionAgent } from "./imperfection";
+export type { AppliedImperfection, ImperfectionPlan } from "./imperfection";
 export {
   buildPseudoHumanSection,
   isPseudoHumanEnabled,
@@ -16,19 +18,19 @@ import { EmojiAgent } from "./emoji-agent";
 import { EmotionAgent } from "./emotion-agent";
 import { TopicTracker } from "./topic";
 import { ExpressionSampler } from "./style-samples";
+import { ImperfectionAgent } from "./imperfection";
 
 export type { ChatConfigProvider };
 
 /**
  * 拟人引擎
- * TODO(错别字模拟)
- * TODO(自我纠正)
  */
 export class HumanizeEngine {
   readonly topicTracker: TopicTracker;
   readonly emotionAgent: EmotionAgent;
   readonly emojiAgent: EmojiAgent;
   readonly expressionSampler: ExpressionSampler;
+  readonly imperfection: ImperfectionAgent;
 
   constructor(
     workAI: AIInstance,
@@ -39,6 +41,7 @@ export class HumanizeEngine {
     this.emotionAgent = new EmotionAgent(workAI, configProvider);
     this.emojiAgent = new EmojiAgent(workAI, configProvider);
     this.expressionSampler = new ExpressionSampler(db, configProvider);
+    this.imperfection = new ImperfectionAgent();
   }
 
   async init(): Promise<void> {

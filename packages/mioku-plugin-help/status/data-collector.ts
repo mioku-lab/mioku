@@ -340,8 +340,8 @@ async function collectFramework(
 async function collectResources(): Promise<ResourceStatus> {
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
-  const usedMem = Math.max(0, totalMem - freeMem);
-  const memPercent = totalMem > 0 ? (usedMem / totalMem) * 100 : 0;
+  let usedMem = Math.max(0, totalMem - freeMem);
+  let memPercent = totalMem > 0 ? (usedMem / totalMem) * 100 : 0;
 
   const cpus = os.cpus();
   const cpuInfo = cpus[0];
@@ -371,15 +371,24 @@ async function collectResources(): Promise<ResourceStatus> {
     speedMhz >= 1000
       ? `${(speedMhz / 1000).toFixed(1)} GHz`
       : `${Math.round(speedMhz)} MHz`;
-  // System-wide CPU% from a 2-sample delta. `collectSnapshot` has a 2s
-  // TTL, so under normal use we'll have a fresh reading each call. The
-  // first call after a baseline reset returns 0 (sentinel) — see
-  // `computeSystemCpuPercent` for the gap-discard policy.
-  const cpuPercent = computeSystemCpuPercent();
+  // 旧实现依赖"两次 #状态 之间"的 tick 差，超过 30s 就重置并返回 0，
+  // 正常查询几乎永远是 0。改用 systeminformation 的短窗口采样。
+  // currentLoad 是全部核心的总占用（0-100），不是单核值。
+  let cpuPercent = 0;
+  try {
+    const load = (await withTimeout(systemInfo.currentLoad())) as
+      | { currentLoad?: number }
+      | null
+      | undefined;
+    cpuPercent = safeNumber(load?.currentLoad);
+  } catch {
+    cpuPercent = computeSystemCpuPercent();
+  }
 
   // systeminformation.mem() gives buffcache and swap fields that os can't.
   // Wrap in withTimeout so a single slow call doesn't stall the snapshot.
   let memBuffCacheGB = 0;
+  let memAvailableGB = 0;
   let swapTotalGB = 0;
   let swapUsedGB = 0;
   let swapPercent = 0;
@@ -394,6 +403,16 @@ async function collectResources(): Promise<ResourceStatus> {
       );
       const swapused = safeNumber((memInfo as { swapused?: number }).swapused);
       memBuffCacheGB = Number((buffcache / 1024 ** 3).toFixed(2));
+      // macOS 的 free 只剩几十 MB（缓存被算进 used），改用包含可回收缓存的
+      // available，其他平台维持原口径。
+      const available = safeNumber(
+        (memInfo as { available?: number }).available,
+      );
+      if (process.platform === "darwin" && available > 0) {
+        memAvailableGB = Number((available / 1024 ** 3).toFixed(2));
+        usedMem = Math.max(0, totalMem - available);
+        memPercent = totalMem > 0 ? (usedMem / totalMem) * 100 : memPercent;
+      }
       swapTotalGB = Number((swaptotal / 1024 ** 3).toFixed(2));
       swapUsedGB = Number((swapused / 1024 ** 3).toFixed(2));
       swapPercent = swaptotal > 0 ? (swapused / swaptotal) * 100 : 0;
@@ -412,6 +431,7 @@ async function collectResources(): Promise<ResourceStatus> {
     memUsedGB: Number((usedMem / 1024 ** 3).toFixed(2)),
     memTotalGB: Number((totalMem / 1024 ** 3).toFixed(2)),
     memBuffCacheGB,
+    memAvailableGB,
     swapPercent: Number(swapPercent.toFixed(1)),
     swapUsedGB,
     swapTotalGB,
@@ -443,31 +463,78 @@ function collectNetwork(): NetworkStatus {
   };
 }
 
+// 虚拟/网络文件系统不该出现在"磁盘"里：CoreDevice 的 1TB devicefs、
+// APFS 的 /System/Volumes/* 快照卷、Linux 的 tmpfs 等都不代表真实存储。
+const VIRTUAL_FS_TYPES = new Set([
+  "devfs",
+  "devicefs",
+  "autofs",
+  "nfs",
+  "smbfs",
+  "afpfs",
+  "cifs",
+  "tmpfs",
+  "devtmpfs",
+  "proc",
+  "sysfs",
+  "cgroup",
+  "cgroup2",
+  "squashfs",
+  "ramfs",
+  "nsfs",
+  "fusectl",
+]);
+
+function isRealVolume(entry: {
+  fs?: unknown;
+  type?: unknown;
+  mount?: unknown;
+  size?: unknown;
+}): boolean {
+  const mount = String(entry?.mount || "");
+  const type = String(entry?.type || "").toLowerCase();
+  const total = safeNumber(entry?.size);
+  if (!mount || total <= 0) return false;
+  if (mount.startsWith("/System/Volumes/")) return false;
+  if (mount.includes("/Library/Developer/CoreDevice/")) return false;
+  if (VIRTUAL_FS_TYPES.has(type)) return false;
+  if (process.platform === "win32" && !/^[A-Za-z]:/.test(mount)) return false;
+  return true;
+}
+
 async function collectDisk(): Promise<DiskStatus> {
   try {
     const fsList = await withTimeout(systemInfo.fsSize());
     if (!Array.isArray(fsList)) {
       return { entries: [] };
     }
-    const sorted = [...fsList].sort(
-      (a, b) => safeNumber(b?.size) - safeNumber(a?.size),
-    );
-    const top = sorted.slice(0, 3);
-    const entries: DiskEntry[] = top.map((entry) => {
+    const seen = new Set<string>();
+    const entries: DiskEntry[] = [];
+    for (const entry of fsList) {
+      if (!isRealVolume(entry)) continue;
+      const mount = String(entry?.mount || "");
+      const key = String(entry?.fs || mount);
+      if (seen.has(key)) continue;
+      seen.add(key);
       const total = safeNumber(entry?.size);
-      const used = safeNumber(entry?.used);
+      const available = safeNumber(entry?.available);
+      // APFS 的 / used 只是系统快照卷，不等于整个容器的已用；
+      // 用 size - available 才是用户真正感知的"剩余 20G"。
+      const used = Math.max(0, total - available);
       const percent =
-        total > 0
-          ? Number(((used / total) * 100).toFixed(1))
-          : safeNumber(entry?.use, 0);
-      return {
-        mount: String(entry?.mount || entry?.fs || "unknown"),
+        total > 0 ? Number(((used / total) * 100).toFixed(1)) : 0;
+      entries.push({
+        mount,
         usedGB: Number((used / 1024 ** 3).toFixed(2)),
         totalGB: Number((total / 1024 ** 3).toFixed(2)),
+        freeGB: Number((Math.max(0, available) / 1024 ** 3).toFixed(2)),
         percent,
-      };
-    });
-    return { entries };
+      });
+    }
+    const rank = (mount: string) =>
+      mount === "/" || /^[A-Za-z]:[\\/]?$/.test(mount) ? 0 : 1;
+    entries.sort((a, b) => rank(a.mount) - rank(b.mount) || b.totalGB - a.totalGB);
+    return { entries: entries.slice(0, 3) };
   } catch {
     return { entries: [] };
   }

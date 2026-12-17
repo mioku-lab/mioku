@@ -104,6 +104,8 @@ export interface ChatTurnRequest {
   pendingImageUrls?: string[];
   promptInjections?: ChatRuntimePromptInjection[];
   extraTools?: AITool[];
+  /** 覆盖本轮回复场景；chat-runtime 的 notice 用它区分系统通知 */
+  replyType?: ReplyContextType;
   /** false：只生成不发送 */
   send?: boolean;
 }
@@ -114,6 +116,8 @@ export async function runChatTurn(
   req: ChatTurnRequest,
 ): Promise<ChatResult | null> {
   const policy = TURN_POLICIES[req.source];
+  const replyType = req.replyType ?? policy.replyType;
+  const isNotice = replyType === "notice";
   const { ctx, db, sessionManager } = pluginCtx;
   const { target, cfg, event } = req;
   const { groupId, selfId, sessionId, userId } = target;
@@ -129,20 +133,35 @@ export async function runChatTurn(
   }
 
   const [history, botRole, groupInfo] = await Promise.all([
-    loadChatHistory(ctx, db, target, cfg.historyCount),
+    isNotice
+      ? Promise.resolve([] as ChatMessage[])
+      : loadChatHistory(ctx, db, target, cfg.historyCount),
     groupId ? getBotRole(ctx, groupId, selfId) : ("member" as const),
-    groupId
+    groupId && !isNotice
       ? getGroupInfoData(ctx, groupId, selfId, event?.group_name)
       : { groupName: event?.group_name, memberCount: undefined },
   ]);
   const targetMessage = await req.targetMessage;
-  const memoryContext = await buildMemoryContext(pluginCtx, {
-    groupId,
-    sessionId,
-    userId,
-    userName: targetMessage.userName,
-    query: memoryQueryOf(targetMessage, history),
-  });
+  const memoryContext = isNotice
+    ? ""
+    : await buildMemoryContext(pluginCtx, {
+        groupId,
+        sessionId,
+        userId,
+        userName: targetMessage.userName,
+        query: memoryQueryOf(targetMessage, history),
+      });
+
+  const structuredHistory =
+    policy.structuredHistory && groupId
+      ? {
+          manager: pluginCtx.groupStructuredHistory,
+          ttlMs: cfg.groupStructuredHistoryTtlMs,
+          currentUserInputs: req.structuredInputs ?? [
+            structuredInputOf(targetMessage),
+          ],
+        }
+      : undefined;
 
   const prompt: TurnPrompt = {
     botNickname: resolveBotNickname(ctx, cfg, selfId, event),
@@ -157,9 +176,10 @@ export async function runChatTurn(
       { sessionId, userId, userName: targetMessage.userName },
       history,
     ),
-    ...buildEventContexts(pluginCtx, target, history),
+    ...(isNotice ? {} : buildEventContexts(pluginCtx, target, history)),
     ...(memoryContext ? { memoryContext } : {}),
-    replyType: policy.replyType,
+    sessionId,
+    replyType,
     reviewMessages: req.reviewMessages,
     promptInjections: req.promptInjections,
   };
@@ -172,17 +192,6 @@ export async function runChatTurn(
     pendingImageUrls: req.pendingImageUrls,
     stream: send,
   });
-  const structuredHistory =
-    policy.structuredHistory && groupId
-      ? {
-          manager: pluginCtx.groupStructuredHistory,
-          ttlMs: cfg.groupStructuredHistoryTtlMs,
-          currentUserInputs: req.structuredInputs ?? [
-            structuredInputOf(targetMessage),
-          ],
-        }
-      : undefined;
-
   const run = () =>
     runChat(pluginCtx, {
       toolCtx,
@@ -279,12 +288,8 @@ function getHumanizeContexts(
     history[0]?.timestamp,
   );
   const styleSamples =
-    scope === "full" && userId
-      ? humanize.expressionSampler.buildStyleSamples(
-          userId,
-          userName,
-          sessionId,
-        )
+    scope === "full"
+      ? humanize.expressionSampler.buildStyleSamples(sessionId)
       : "";
 
   ctx.logger.info(
