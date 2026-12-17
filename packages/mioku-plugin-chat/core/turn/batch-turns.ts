@@ -1,25 +1,28 @@
 import type { MessageEvent, MiokuContext } from "mioku";
-import type { ChatCompletionContentPart } from "openai/resources/chat/completions";
 import type { ChatPluginContext } from "../../context";
 import type { ChatConfig, ReviewMessages, TargetMessage } from "../../types";
-import type {
-  CooldownBatch,
-  PendingGroupMessage,
+import {
+  toPendingGroupMessage,
+  type CooldownBatch,
+  type PendingGroupMessage,
 } from "../../manage/cooldown";
 import type { DynamicDelayBatch } from "../../manage/queue-processor";
 import {
   buildStructuredUserInputFromEvent,
   type StructuredUserInput,
 } from "../../manage/group-structured-history";
-import { segUrl } from "../../utils/segment";
 import { eventUserId, senderName } from "../../utils/sender";
-import { imagePart, textPart } from "../model-content";
+import { getEventImageUrls } from "../media/segment";
+import { imageTagsForMain } from "./image-content";
 import { createChatTarget } from "./target";
 import { runChatTurn } from "./run-turn";
 
-function toReviewMessages(messages: PendingGroupMessage[]): ReviewMessages {
+function toReviewMessages(
+  messages: PendingGroupMessage[],
+  contents: string[],
+): ReviewMessages {
   return {
-    contents: messages.map((m) => m.content),
+    contents,
     userNames: messages.map((m) => m.userName),
     messageIds: messages.map((m) => m.messageId),
   };
@@ -27,9 +30,14 @@ function toReviewMessages(messages: PendingGroupMessage[]): ReviewMessages {
 
 function toStructuredInputs(
   messages: PendingGroupMessage[],
+  contents: string[],
 ): StructuredUserInput[] {
-  return messages.map((m) =>
-    buildStructuredUserInputFromEvent(m.event, m.content, m.timestamp),
+  return messages.map((m, index) =>
+    buildStructuredUserInputFromEvent(
+      m.event,
+      contents[index] ?? "",
+      m.timestamp,
+    ),
   );
 }
 
@@ -48,6 +56,36 @@ function mergedTargetMessage(
   };
 }
 
+/** 批处理消息的正文，图片按主模型能力转成标记/描述 */
+async function prepareBatchContents(
+  pluginCtx: ChatPluginContext,
+  cfg: ChatConfig,
+  groupId: string,
+  selfId: string,
+  messages: PendingGroupMessage[],
+): Promise<{ contents: string[]; imageUrls: string[] }> {
+  const imageGroups = messages.map((m) => getEventImageUrls(m.event));
+  const contents = await Promise.all(
+    messages.map(async (message, index) => {
+      const urls = imageGroups[index] ?? [];
+      if (urls.length === 0) return message.content;
+      const target = createChatTarget(selfId, message.userId, groupId);
+      const tags = await imageTagsForMain(
+        pluginCtx,
+        cfg,
+        target,
+        urls,
+        "batch-image",
+      );
+      const imageText = tags.join(" ");
+      return message.content
+        ? `${message.content} ${imageText}`
+        : imageText;
+    }),
+  );
+  return { contents, imageUrls: imageGroups.flat() };
+}
+
 /** 冷却期间攒下的消息，冷却结束后一次回顾 */
 export async function runCooldownReview(
   pluginCtx: ChatPluginContext,
@@ -55,12 +93,20 @@ export async function runCooldownReview(
 ): Promise<void> {
   const { groupId, selfId, messages } = batch;
   const first = messages[0];
-  const review = toReviewMessages(messages);
+  const cfg = pluginCtx.configProvider(groupId);
+  const { contents, imageUrls } = await prepareBatchContents(
+    pluginCtx,
+    cfg,
+    groupId,
+    selfId,
+    messages,
+  );
+  const review = toReviewMessages(messages, contents);
 
   await runChatTurn(pluginCtx, {
     source: "cooldown",
     target: createChatTarget(selfId, first.userId, groupId),
-    cfg: pluginCtx.configProvider(groupId),
+    cfg,
     event: first.event,
     authEvents: messages.map((m) => m.event),
     targetMessage: mergedTargetMessage(
@@ -69,7 +115,8 @@ export async function runCooldownReview(
       first.event.sender?.role || "member",
     ),
     reviewMessages: review,
-    structuredInputs: toStructuredInputs(messages),
+    structuredInputs: toStructuredInputs(messages, contents),
+    pendingImageUrls: imageUrls,
   });
 }
 
@@ -85,16 +132,25 @@ export async function runDynamicDelayBatch(
   pluginCtx.rateLimiter.clearGroupInteractions(groupId);
 
   const first = messages[0];
-  const review = toReviewMessages(messages);
+  const cfg = pluginCtx.configProvider(groupId);
+  const { contents, imageUrls } = await prepareBatchContents(
+    pluginCtx,
+    cfg,
+    groupId,
+    selfId,
+    messages,
+  );
+  const review = toReviewMessages(messages, contents);
   await runChatTurn(pluginCtx, {
     source: "dynamic-delay",
     target: createChatTarget(selfId, first.userId, groupId),
-    cfg: pluginCtx.configProvider(groupId),
+    cfg,
     event: first.event,
     authEvents: messages.map((m) => m.event),
     targetMessage: mergedTargetMessage(review, first, "member"),
     reviewMessages: review,
-    structuredInputs: toStructuredInputs(messages),
+    structuredInputs: toStructuredInputs(messages, contents),
+    pendingImageUrls: imageUrls,
   });
 }
 
@@ -116,17 +172,29 @@ export async function runQueuedMessages(
     );
 
     const cfg = pluginCtx.configProvider(groupId);
+    const pendingMessages = queue.map((item) =>
+      toPendingGroupMessage(item.event, messageText(ctx, item.event)),
+    );
+    const prepared = await prepareBatchContents(
+      pluginCtx,
+      cfg,
+      groupId,
+      selfId,
+      pendingMessages,
+    );
     const contents: string[] = [];
-    const structuredInputs: StructuredUserInput[] = [];
-    for (const item of queue) {
-      const { text, multimodal } = extractContent(ctx, item.event, cfg);
-      const content = multimodal ? JSON.stringify(multimodal) : text;
-      if (!content) continue;
+    const structuredInputs = pendingMessages.flatMap((message, index) => {
+      const content = prepared.contents[index] ?? "";
+      if (!content) return [];
       contents.push(content);
-      structuredInputs.push(
-        buildStructuredUserInputFromEvent(item.event, content, item.queuedAt),
-      );
-    }
+      return [
+        buildStructuredUserInputFromEvent(
+          message.event,
+          content,
+          message.timestamp,
+        ),
+      ];
+    });
 
     queueManager.clearQueue(groupSessionId);
     if (contents.length === 0) return;
@@ -148,6 +216,7 @@ export async function runQueuedMessages(
         timestamp: Date.now(),
       },
       structuredInputs,
+      pendingImageUrls: prepared.imageUrls,
     });
     ctx.logger.info(`[Queue] group ${groupSessionId} done`);
   } catch (err) {
@@ -155,41 +224,20 @@ export async function runQueuedMessages(
   }
 }
 
-/** 排队消息的正文；多模态时连同图片一起序列化 */
-function extractContent(
-  ctx: MiokuContext,
-  e: MessageEvent,
-  cfg: ChatConfig,
-): { text: string; multimodal: ChatCompletionContentPart[] | null } {
+function messageText(ctx: MiokuContext, event: MessageEvent): string {
   let text = "";
   try {
-    text = ctx.text(e) || "";
+    text = ctx.text(event) || "";
   } catch {
     // 消息段异常时按空文本处理
   }
-
-  if (!text.trim() && ctx.mentionedBots(e).length > 0) {
+  if (!text.trim() && ctx.mentionedBots(event).length > 0) {
     text = "[@you with no text]";
   }
-  if (!cfg.isMultimodal) return { text, multimodal: null };
-
-  const parts: ChatCompletionContentPart[] = [];
-  if (text) parts.push(textPart(text));
-
-  let hasImage = false;
-  for (const seg of e.message) {
-    const url = seg.type === "image" ? segUrl(seg) : undefined;
-    if (url) {
-      parts.push(imagePart(url, "auto"));
-      hasImage = true;
-    } else if (seg.type === "record") {
-      parts.push(textPart("[User sent a voice message]"));
-    } else if (seg.type === "video") {
-      parts.push(textPart("[User sent a video]"));
-    }
+  const extras: string[] = [];
+  for (const seg of event.message ?? []) {
+    if (seg.type === "record") extras.push("[User sent a voice message]");
+    else if (seg.type === "video") extras.push("[User sent a video]");
   }
-
-  return parts.length > 1 || hasImage
-    ? { text, multimodal: parts }
-    : { text, multimodal: null };
+  return [text, ...extras].filter(Boolean).join(" ");
 }

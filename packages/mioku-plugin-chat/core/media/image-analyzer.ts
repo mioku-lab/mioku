@@ -22,6 +22,8 @@ export interface ImageAnalysisOptions {
   runAIRequest?<T>(request: () => Promise<T>): Promise<T | null>;
 }
 
+const inFlightImages = new Map<string, Promise<ImageRecord | null>>();
+
 export async function calculateImageHash(url: string): Promise<string | null> {
   try {
     const response = await fetch(url, {
@@ -127,7 +129,27 @@ Response format (JSON):
   }
 }
 
-export async function processImage(
+export function processImage(
+  ai: AIInstance,
+  imageUrl: string,
+  model: string,
+  db: ChatDatabase,
+  options?: ImageAnalysisOptions,
+): Promise<ImageRecord | null> {
+  const pending = inFlightImages.get(imageUrl);
+  if (pending) return pending;
+  const task = processImageInner(ai, imageUrl, model, db, options).finally(
+    () => {
+      if (inFlightImages.get(imageUrl) === task) {
+        inFlightImages.delete(imageUrl);
+      }
+    },
+  );
+  inFlightImages.set(imageUrl, task);
+  return task;
+}
+
+async function processImageInner(
   ai: AIInstance,
   imageUrl: string,
   model: string,
@@ -135,6 +157,12 @@ export async function processImage(
   options?: ImageAnalysisOptions,
 ): Promise<ImageRecord | null> {
   try {
+    const cached = db.getImageByUrl(imageUrl);
+    if (cached) {
+      logger.info(`[image-analyzer] image: ${cached.description}`);
+      return asImageRecord(cached, imageUrl);
+    }
+
     const hash = await calculateImageHash(imageUrl);
     if (!hash) {
       logger.warn(

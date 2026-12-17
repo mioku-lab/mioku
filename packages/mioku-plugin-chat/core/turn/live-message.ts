@@ -4,8 +4,9 @@ import type { ChatConfig, ChatTarget, QuoteInfo, TargetMessage } from "../../typ
 import { mainModelSupportsVision } from "../../utils/model";
 import { getQuotedContent, type QuotedContent } from "../../utils/quote";
 import { toOptionalId } from "../../utils/record";
-import { segUrl } from "../../utils/segment";
+import { getEventImageUrls } from "../media/segment";
 import { eventUserId, senderName, senderTitle } from "../../utils/sender";
+import { imageTagsForMain } from "./image-content";
 import { createChatTarget } from "./target";
 import { runChatTurn } from "./run-turn";
 
@@ -28,20 +29,17 @@ export async function processChat(
 
   try {
     const quoted = await getQuotedContent(e, ctx);
-    const imageUrls: string[] = [];
-    for (const seg of e.message) {
-      const url = seg.type === "image" ? segUrl(seg) : undefined;
-      if (url) imageUrls.push(url);
-    }
+    const directImageUrls = getEventImageUrls(e);
+    const imageUrls = [...directImageUrls];
     if (quoted?.imageUrl) imageUrls.push(quoted.imageUrl);
 
     // 引用图片的描述和拉历史并行
-    const targetMessage = describeQuotedImage(
-      pluginCtx,
-      cfg,
-      quoted?.imageUrl,
-      target,
-    ).then((imageNote) => buildTargetMessage(pluginCtx, e, quoted, imageNote));
+    const targetMessage = Promise.all([
+      describeQuotedImage(pluginCtx, cfg, quoted?.imageUrl, target),
+      imageTagsForMain(pluginCtx, cfg, target, directImageUrls, "message-image"),
+    ]).then(([imageNote, imageTags]) =>
+      buildTargetMessage(pluginCtx, e, quoted, imageNote, imageTags),
+    );
 
     await runChatTurn(pluginCtx, {
       source: "message",
@@ -61,6 +59,7 @@ function buildTargetMessage(
   e: MessageEvent,
   quoted: QuotedContent | null,
   imageNote: string | undefined,
+  imageTags: string[],
 ): TargetMessage {
   const userId = eventUserId(e);
   let content = pluginCtx.ctx.text(e) || "";
@@ -88,6 +87,10 @@ function buildTargetMessage(
     content = `${parts.join(" ")} ${content}`;
   }
 
+  if (imageTags.length > 0) {
+    content = `${content}${content ? " " : ""}${imageTags.join(" ")}`;
+  }
+
   return {
     userName: senderName(e, userId),
     userId,
@@ -110,7 +113,11 @@ async function describeQuotedImage(
   imageUrl: string | undefined,
   target: ChatTarget,
 ): Promise<string | undefined> {
-  if (!imageUrl || mainModelSupportsVision(pluginCtx.aiService, cfg.model)) {
+  if (
+    !imageUrl ||
+    mainModelSupportsVision(pluginCtx.aiService, cfg.model) ||
+    !cfg.isMultimodal
+  ) {
     return undefined;
   }
   const visionAI =

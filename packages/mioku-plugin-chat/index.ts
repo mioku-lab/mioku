@@ -280,7 +280,7 @@ export default definePlugin({
     ctx.handle("notice.group.poke", createPokeHandler(pluginCtx, handlerState));
 
     ctx.logger.info(
-      `聊天插件加载成功 (main=${roleModels.main || "?"}${mainModelSupportsVision(aiService, roleModels.main) ? "" : " 无视觉，图片交给视觉模型描述"}, work=${roleModels.working || "?"}, vision=${roleModels.vision || "?"}${isMultimodal ? "" : "（不能看图，媒体识别已关闭）"})`,
+      `聊天插件加载成功 (main=${roleModels.main || "?"}${mainModelSupportsVision(aiService, roleModels.main) ? "" : isMultimodal ? " 无视觉，图片交给视觉模型描述" : " 无视觉，且没有可用的视觉模型"}, work=${roleModels.working || "?"}, vision=${roleModels.vision || "?"}${isMultimodal ? "" : "（视觉模型不能看图，后台媒体识别已关闭）"})`,
     );
 
     return () => {

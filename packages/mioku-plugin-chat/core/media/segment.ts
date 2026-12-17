@@ -1,4 +1,4 @@
-import type { AIInstance, Bot, PlatformId } from "mioku";
+import type { AIInstance, Bot, MessageEvent, PlatformId } from "mioku";
 import type { ChatConfig } from "../../types";
 import { segField, segTop, segUrl } from "../../utils/segment";
 import {
@@ -32,6 +32,17 @@ export function createMediaProcessingOptions(
 export function getSegmentUrl(seg: unknown): string | null {
   const url = segUrl(seg)?.trim();
   return url || null;
+}
+
+/** 取出消息里的全部图片地址 */
+export function getEventImageUrls(event: MessageEvent): string[] {
+  const urls: string[] = [];
+  for (const seg of event.message ?? []) {
+    if (seg.type !== "image") continue;
+    const url = getSegmentUrl(seg);
+    if (url) urls.push(url);
+  }
+  return urls;
 }
 
 export async function getVideoSourceCandidatesFromMessage(
