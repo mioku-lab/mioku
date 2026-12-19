@@ -8,19 +8,48 @@ import {
   getSegmentSourceCandidates,
   type HistoryMediaProcessingOptions,
 } from "../media/history-media";
-import { calculateImageHash } from "../media/image-analyzer";
 import { isRecord, readField } from "../../utils/record";
 import {
   segAtTarget,
   segData,
   segField,
+  segImageHash,
   segTop,
   segUrl,
 } from "../../utils/segment";
+import { TtlCache } from "../../utils/ttl-cache";
+import { GroupHistoryCache, type CachedHistoryMessage } from "./history-cache";
+import { historyImageTag, type HistoryImage } from "./history-image-tag";
 
 const HISTORY_MEDIA_CONCURRENCY = 8;
 const HISTORY_FETCH_LIMIT = 200;
+const HISTORY_INCREMENTAL_FETCH = 30;
+const HISTORY_CACHE_TTL_MS = 10 * 60_000;
+const HISTORY_CACHE_GROUPS = 64;
+const MEMBER_CACHE_TTL_MS = 10 * 60_000;
+const MEMBER_CACHE_MAX = 4096;
 const CARD_SEGMENT_TYPES = new Set(["xml", "json", "lightapp", "ark"]);
+
+const platformHistoryCache = new GroupHistoryCache(
+  HISTORY_CACHE_TTL_MS,
+  HISTORY_CACHE_GROUPS,
+);
+
+interface ResolvedMember {
+  name: string;
+  role: string;
+  title?: string;
+}
+
+const memberCache = new TtlCache<ResolvedMember>(
+  MEMBER_CACHE_TTL_MS,
+  MEMBER_CACHE_MAX,
+);
+
+export function clearGroupHistoryCaches(): void {
+  platformHistoryCache.clear();
+  memberCache.clear();
+}
 
 export interface GroupHistoryEntry {
   userId: string;
@@ -31,11 +60,6 @@ export interface GroupHistoryEntry {
   messageId: string;
   timestamp: number;
   role: "user" | "assistant";
-}
-
-interface MemberRole {
-  role: string;
-  title?: string;
 }
 
 /** 引用关系：id 必有，发送者与原文可能缺失（例如 onebot 历史只给 id） */
@@ -59,10 +83,8 @@ interface HistoryFormatContext {
   mediaOptions: HistoryMediaProcessingOptions;
   botIds: Set<string>;
   memberNames: Map<string, string>;
-  memberRoles: Map<string, MemberRole>;
-  memberRolesPending: Map<string, Promise<MemberRole>>;
+  memberPending: Map<string, Promise<ResolvedMember>>;
   imageTags: Map<string, string>;
-  imageHashes: Map<string, string | null>;
 }
 
 /** 平台群聊历史 + 本地存的机器人发言，按时间合并成最近 count 条 */
@@ -86,24 +108,35 @@ export async function fetchGroupHistory(
       role: "assistant",
     }));
 
-  try {
-    const bot = ctx.pickBot(selfId);
-    const messages = bot
-      ? await bot.getHistory(
-          { type: "group", group_id: groupId },
-          undefined,
-          Math.min(count, HISTORY_FETCH_LIMIT),
-        )
-      : [];
+  const limit = Math.max(0, Math.min(count, HISTORY_FETCH_LIMIT));
+  const bot = ctx.pickBot(selfId);
+  const cacheKey = `${bot?.adapter ?? ""}:${selfId}:${groupId}`;
+  const fetchedAt = Date.now();
+  const cached = limit > 0 ? platformHistoryCache.get(cacheKey) : undefined;
+  let platformMessages: CachedHistoryMessage[] = [];
 
+  try {
+    if (limit > 0 && bot) {
+      platformMessages = await fetchPlatformMessages(
+        bot,
+        groupId,
+        limit,
+        cached,
+        fetchedAt,
+        cacheKey,
+      );
+    } else if (cached) {
+      platformMessages = [...cached.messages];
+    }
+  } catch (err) {
+    ctx.logger.error(`获取群聊历史失败: ${err}`);
+    if (cached) platformMessages = [...cached.messages];
+  }
+
+  try {
     const botIds = new Set<string>(ctx.bots.map((b) => String(b.bot_id)));
     botIds.add(String(selfId));
-    const memberNames = new Map<string, string>();
-    for (const m of messages) {
-      if (m.user_id != null && m.nickname && !memberNames.has(m.user_id)) {
-        memberNames.set(String(m.user_id), String(m.nickname));
-      }
-    }
+    const memberNames = collectMemberNames(platformMessages);
 
     const formatCtx: HistoryFormatContext = {
       db,
@@ -113,16 +146,14 @@ export async function fetchGroupHistory(
       mediaOptions: { bot, db, groupId },
       botIds,
       memberNames,
-      memberRoles: new Map(),
-      memberRolesPending: new Map(),
+      memberPending: new Map(),
       imageTags: new Map(),
-      imageHashes: new Map(),
     };
 
     const processed = await mapWithConcurrency(
-      messages,
+      platformMessages,
       HISTORY_MEDIA_CONCURRENCY,
-      (msg) => formatHistoryMessage(msg, formatCtx),
+      (item) => formatHistoryMessage(item.message, formatCtx),
     );
     const entries = processed.filter(
       (item): item is FormattedEntry => item !== null,
@@ -164,6 +195,120 @@ export async function fetchGroupHistory(
     ctx.logger.error(`获取群聊历史失败: ${err}`);
     return botMessages;
   }
+}
+
+async function fetchPlatformMessages(
+  bot: Bot,
+  groupId: string,
+  limit: number,
+  cached:
+    | { messages: readonly CachedHistoryMessage[]; limit: number }
+    | undefined,
+  fetchedAt: number,
+  cacheKey: string,
+): Promise<CachedHistoryMessage[]> {
+  const target = { type: "group" as const, group_id: groupId };
+  if (cached && cached.limit === limit) {
+    const probeLimit = Math.min(HISTORY_INCREMENTAL_FETCH, limit);
+    const latest = await bot.getHistory(target, undefined, probeLimit);
+    if (latest.length === 0) return [...cached.messages];
+    if (latest.length >= limit) {
+      const messages = normalizePlatformMessages(latest, fetchedAt).slice(
+        -limit,
+      );
+      platformHistoryCache.set(cacheKey, messages, limit);
+      return messages;
+    }
+    if (!overlapsCached(latest, cached.messages)) {
+      const all = await bot.getHistory(target, undefined, limit);
+      const messages = normalizePlatformMessages(all, fetchedAt).slice(-limit);
+      platformHistoryCache.set(cacheKey, messages, limit);
+      return messages;
+    }
+    const merged = mergePlatformMessages(cached.messages, latest, fetchedAt);
+    const messages = merged.slice(-limit);
+    platformHistoryCache.set(cacheKey, messages, limit);
+    return messages;
+  }
+
+  const all = await bot.getHistory(target, undefined, limit);
+  const messages = normalizePlatformMessages(all, fetchedAt).slice(-limit);
+  platformHistoryCache.set(cacheKey, messages, limit);
+  return messages;
+}
+
+function normalizePlatformMessages(
+  messages: readonly HistoryMessage[],
+  fetchedAt: number,
+): CachedHistoryMessage[] {
+  const byId = new Map<string, CachedHistoryMessage>();
+  const anonymous: CachedHistoryMessage[] = [];
+  for (const message of messages) {
+    const timestamp =
+      typeof message.time === "number" && Number.isFinite(message.time)
+        ? message.time
+        : fetchedAt;
+    const normalized =
+      message.time === timestamp ? message : { ...message, time: timestamp };
+    const item: CachedHistoryMessage = { message: normalized, timestamp };
+    const id = String(message.message_id ?? "").trim();
+    if (id) byId.set(id, item);
+    else anonymous.push(item);
+  }
+  return sortPlatformMessages([...byId.values(), ...anonymous]);
+}
+
+function mergePlatformMessages(
+  cached: readonly CachedHistoryMessage[],
+  fresh: readonly HistoryMessage[],
+  fetchedAt: number,
+): CachedHistoryMessage[] {
+  const byId = new Map<string, CachedHistoryMessage>();
+  const anonymous: CachedHistoryMessage[] = [];
+  for (const item of [
+    ...cached,
+    ...normalizePlatformMessages(fresh, fetchedAt),
+  ]) {
+    const id = String(item.message.message_id ?? "").trim();
+    if (id) byId.set(id, item);
+    else anonymous.push(item);
+  }
+  return sortPlatformMessages([...byId.values(), ...anonymous]);
+}
+
+function sortPlatformMessages(
+  messages: CachedHistoryMessage[],
+): CachedHistoryMessage[] {
+  return messages.sort((a, b) => a.timestamp - b.timestamp);
+}
+
+function overlapsCached(
+  fresh: readonly HistoryMessage[],
+  cached: readonly CachedHistoryMessage[],
+): boolean {
+  const cachedIds = new Set<string>();
+  for (const item of cached) {
+    const id = String(item.message.message_id ?? "").trim();
+    if (id) cachedIds.add(id);
+  }
+  if (cachedIds.size === 0) return false;
+  return fresh.some((message) => {
+    const id = String(message.message_id ?? "").trim();
+    return id !== "" && cachedIds.has(id);
+  });
+}
+
+function collectMemberNames(
+  messages: readonly CachedHistoryMessage[],
+): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const item of messages) {
+    const { user_id, nickname } = item.message;
+    if (user_id != null && nickname && !names.has(String(user_id))) {
+      names.set(String(user_id), String(nickname));
+    }
+  }
+  return names;
 }
 
 /** 群聊历史转成会话消息；私聊返回空 */
@@ -217,57 +362,67 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-async function resolveMemberName(
+async function lookupMember(
   userId: string,
   ctx: HistoryFormatContext,
-): Promise<string> {
-  const cached = ctx.memberNames.get(userId);
-  if (cached !== undefined) return cached || userId;
-  ctx.memberNames.set(userId, userId);
-  try {
-    if (!ctx.bot) return userId;
-    const info = await ctx.bot.getMemberInfo(ctx.groupId, userId);
-    const name = info?.card || info?.nickname || userId;
-    ctx.memberNames.set(userId, name);
-    return name;
-  } catch {
-    return userId;
-  }
-}
+): Promise<ResolvedMember> {
+  const cacheKey = `${ctx.bot?.adapter ?? ""}:${ctx.groupId}:${userId}`;
+  const cached = memberCache.get(cacheKey);
+  if (cached) return cached;
 
-async function resolveMemberRole(
-  userId: string,
-  ctx: HistoryFormatContext,
-): Promise<MemberRole> {
-  const cached = ctx.memberRoles.get(userId);
-  if (cached !== undefined) return cached;
-
-  const pending = ctx.memberRolesPending.get(userId);
+  const pending = ctx.memberPending.get(cacheKey);
   if (pending) return pending;
 
-  const lookup = (async (): Promise<MemberRole> => {
-    const fallback: MemberRole = { role: "member" };
+  const fallback: ResolvedMember = {
+    name: ctx.memberNames.get(userId) || userId,
+    role: "member",
+  };
+  const lookup = (async (): Promise<ResolvedMember> => {
+    if (!ctx.bot) return fallback;
     try {
-      if (!ctx.bot) return fallback;
       const info = await ctx.bot.getMemberInfo(ctx.groupId, userId);
-      const title = info?.title;
-      return {
-        role: String(info?.role ?? "member") || "member",
-        title: typeof title === "string" && title.trim() ? title.trim() : undefined,
+      if (!info) return fallback;
+      const title: unknown = info.title;
+      const resolved: ResolvedMember = {
+        name: info.card || info.nickname || fallback.name,
+        role: String(info.role ?? "member") || "member",
+        title:
+          typeof title === "string" && title.trim()
+            ? title.trim()
+            : undefined,
       };
+      memberCache.set(cacheKey, resolved);
+      return resolved;
     } catch {
       return fallback;
     }
   })();
 
-  ctx.memberRolesPending.set(userId, lookup);
+  ctx.memberPending.set(cacheKey, lookup);
   try {
-    const resolved = await lookup;
-    ctx.memberRoles.set(userId, resolved);
-    return resolved;
+    return await lookup;
   } finally {
-    ctx.memberRolesPending.delete(userId);
+    ctx.memberPending.delete(cacheKey);
   }
+}
+
+async function resolveMemberName(
+  userId: string,
+  ctx: HistoryFormatContext,
+): Promise<string> {
+  const known = ctx.memberNames.get(userId);
+  if (known) return known;
+  const member = await lookupMember(userId, ctx);
+  if (member.name) ctx.memberNames.set(userId, member.name);
+  return member.name || userId;
+}
+
+async function resolveMemberRole(
+  userId: string,
+  ctx: HistoryFormatContext,
+): Promise<{ role: string; title?: string }> {
+  const member = await lookupMember(userId, ctx);
+  return { role: member.role, title: member.title };
 }
 
 function formatAtTarget(uid: unknown): string | null {
@@ -353,47 +508,16 @@ function summarizeQuotedContent(content: string): string {
   return flat.length > 80 ? `${flat.slice(0, 80)}…` : flat;
 }
 
-async function getImageTag(
-  imageUrl: string,
-  ctx: HistoryFormatContext,
-): Promise<string> {
-  const cachedTag = ctx.imageTags.get(imageUrl);
-  if (cachedTag !== undefined) return cachedTag;
+function getImageTag(image: HistoryImage, ctx: HistoryFormatContext): string {
+  const key = image.url || (image.hash ? `h:${image.hash}` : "");
+  if (key) {
+    const cachedTag = ctx.imageTags.get(key);
+    if (cachedTag !== undefined) return cachedTag;
+  }
 
-  const tag = await lookupImageTag(imageUrl, ctx);
-  ctx.imageTags.set(imageUrl, tag);
+  const tag = historyImageTag(image, ctx.db, ctx.logger);
+  if (key) ctx.imageTags.set(key, tag);
   return tag;
-}
-
-async function lookupImageTag(
-  imageUrl: string,
-  ctx: HistoryFormatContext,
-): Promise<string> {
-  const { db } = ctx;
-  const exact = db.getImageByUrl(imageUrl);
-  if (exact) return `[image:${exact.description}]`;
-
-  let hash = ctx.imageHashes.get(imageUrl);
-  if (hash === undefined) {
-    hash = (await calculateImageHash(imageUrl)) || null;
-    ctx.imageHashes.set(imageUrl, hash);
-  }
-  if (!hash) return "[image]";
-
-  const byHash = db.getImageByHash(hash);
-  if (!byHash) return "[image]";
-  try {
-    db.saveImage({
-      hash: byHash.hash,
-      url: imageUrl,
-      type: "image",
-      description: byHash.description,
-      createdAt: byHash.createdAt,
-    });
-  } catch {
-    // 只是为下次按 URL 命中，失败无妨
-  }
-  return `[image:${byHash.description}]`;
 }
 
 async function formatHistoryMessage(
@@ -445,7 +569,7 @@ async function buildMessageContent(
 
   const atParts: string[] = [];
   const textParts: string[] = [];
-  const imageUrls: Array<string | undefined> = [];
+  const images: HistoryImage[] = [];
   const videoSegs: unknown[] = [];
   const forwardIds: Array<string | undefined> = [];
   const cards: unknown[] = [];
@@ -469,8 +593,9 @@ async function buildMessageContent(
       continue;
     }
     otherTypes.push(type);
-    if (type === "image") imageUrls.push(segUrl(seg));
-    else if (type === "video") videoSegs.push(seg);
+    if (type === "image") {
+      images.push({ url: segUrl(seg), hash: segImageHash(seg) });
+    } else if (type === "video") videoSegs.push(seg);
     else if (type === "forward") {
       const id = segField(seg, "id");
       forwardIds.push(id ? String(id) : undefined);
@@ -490,12 +615,7 @@ async function buildMessageContent(
   if (atContent) parts.push(atContent);
   if (textContent) parts.push(textContent);
 
-  const imageTags = await Promise.all(
-    imageUrls.map((url) =>
-      url ? getImageTag(String(url), ctx) : Promise.resolve("[image]"),
-    ),
-  );
-  parts.push(...imageTags);
+  parts.push(...images.map((image) => getImageTag(image, ctx)));
 
   for (const seg of videoSegs) {
     const sources = getSegmentSourceCandidates(seg);

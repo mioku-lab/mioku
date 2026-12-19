@@ -1,6 +1,6 @@
 import type { MessageEvent, MessageGetResult, MiokuContext } from "mioku";
 import { readField } from "./record";
-import { segText, segUrl } from "./segment";
+import { segImageHash, segText, segUrl } from "./segment";
 
 export interface QuotedContent {
   messageId: string;
@@ -10,6 +10,7 @@ export interface QuotedContent {
   fromBot: boolean;
   content: string;
   imageUrl?: string;
+  imageHash?: string;
 }
 
 function quotedSenderId(msg: MessageGetResult): string {
@@ -64,6 +65,7 @@ export async function getQuotedContent(
       fromBot: isConnectedBot(ctx, senderId),
       content: quotedText(quotedMsg),
       imageUrl: imageSeg ? segUrl(imageSeg) : undefined,
+      imageHash: imageSeg ? segImageHash(imageSeg) : undefined,
     };
   } catch {
     return null;

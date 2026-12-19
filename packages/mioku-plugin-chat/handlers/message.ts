@@ -9,6 +9,7 @@ import {
 import { isQuotingBot } from "../utils/quote";
 import { toOptionalId } from "../utils/record";
 import { eventUserId, senderName } from "../utils/sender";
+import { segImageHash } from "../utils/segment";
 import {
   createMediaProcessingOptions,
   getCardData,
@@ -205,6 +206,7 @@ async function analyzeMessageMedia(
         const imageUrl = getSegmentUrl(seg);
         if (!imageUrl) continue;
         processImage(visionAI, imageUrl, cfg.multimodalWorkingModel, db, {
+          hash: segImageHash(seg),
           runAIRequest: runAIRequest("image-analysis"),
         }).catch((err) => ctx.logger.error(`[image-analyzer] Failed: ${err}`));
       } else if (seg.type === "video") {

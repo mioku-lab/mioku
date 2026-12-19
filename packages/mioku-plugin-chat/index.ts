@@ -44,6 +44,10 @@ import { registerChatCommands } from "./commands";
 import type { ChatPluginContext, ChatHandlerState } from "./context";
 import { mainModelSupportsVision } from "./utils/model";
 import { readField } from "./utils/record";
+import { clearGroupInfoCaches } from "./utils/group";
+import { clearGroupHistoryCaches } from "./core/history/group-history";
+import { clearHistoryImageLookups } from "./core/history/history-image-tag";
+import { clearImageHashCache } from "./core/media/image-analyzer";
 
 export { resolveRoleInstances };
 
@@ -294,6 +298,10 @@ export default definePlugin({
       clearInterval(skillCleanupTimer);
       dbCleanup.stop();
       memory?.dispose();
+      clearGroupHistoryCaches();
+      clearGroupInfoCaches();
+      clearHistoryImageLookups();
+      clearImageHashCache();
       resetPluginRuntimeState("chat");
       rateLimiter.dispose();
       processingSet.clear();

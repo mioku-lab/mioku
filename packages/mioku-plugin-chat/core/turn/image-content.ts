@@ -1,5 +1,6 @@
 import type { ChatPluginContext } from "../../context";
 import type { ChatConfig, ChatTarget } from "../../types";
+import type { MessageImage } from "../media/segment";
 import { mainModelSupportsVision } from "../../utils/model";
 
 /** 图片转成主模型可读的标记，必要时交给视觉模型描述 */
@@ -7,29 +8,30 @@ export async function imageTagsForMain(
   pluginCtx: ChatPluginContext,
   cfg: ChatConfig,
   target: ChatTarget,
-  imageUrls: readonly string[],
+  images: readonly MessageImage[],
   label: string,
 ): Promise<string[]> {
-  if (imageUrls.length === 0) return [];
+  if (images.length === 0) return [];
   if (mainModelSupportsVision(pluginCtx.aiService, cfg.model)) {
-    return imageUrls.map(() => "[image]");
+    return images.map(() => "[image]");
   }
-  if (!cfg.isMultimodal) return imageUrls.map(() => "[image]");
+  if (!cfg.isMultimodal) return images.map(() => "[image]");
 
   const visionAI =
     pluginCtx.visionAIInstance ?? pluginCtx.aiService.getDefault();
-  if (!visionAI) return imageUrls.map(() => "[image]");
+  if (!visionAI) return images.map(() => "[image]");
 
   const { processImage } = await import("../media/image-analyzer");
   return Promise.all(
-    imageUrls.map(async (imageUrl) => {
+    images.map(async (image) => {
       try {
         const record = await processImage(
           visionAI,
-          imageUrl,
+          image.url,
           cfg.multimodalWorkingModel,
           pluginCtx.db,
           {
+            hash: image.hash,
             runAIRequest: (request) =>
               pluginCtx.runWithRateLimitGuard(request, {
                 userId: target.userId,

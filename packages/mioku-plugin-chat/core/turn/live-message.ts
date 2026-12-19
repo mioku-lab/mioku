@@ -4,7 +4,7 @@ import type { ChatConfig, ChatTarget, QuoteInfo, TargetMessage } from "../../typ
 import { mainModelSupportsVision } from "../../utils/model";
 import { getQuotedContent, type QuotedContent } from "../../utils/quote";
 import { toOptionalId } from "../../utils/record";
-import { getEventImageUrls } from "../media/segment";
+import { getEventImages } from "../media/segment";
 import { eventUserId, senderName, senderTitle } from "../../utils/sender";
 import { imageTagsForMain } from "./image-content";
 import { createChatTarget } from "./target";
@@ -29,14 +29,20 @@ export async function processChat(
 
   try {
     const quoted = await getQuotedContent(e, ctx);
-    const directImageUrls = getEventImageUrls(e);
-    const imageUrls = [...directImageUrls];
+    const directImages = getEventImages(e);
+    const imageUrls = directImages.map((image) => image.url);
     if (quoted?.imageUrl) imageUrls.push(quoted.imageUrl);
 
     // 引用图片的描述和拉历史并行
     const targetMessage = Promise.all([
-      describeQuotedImage(pluginCtx, cfg, quoted?.imageUrl, target),
-      imageTagsForMain(pluginCtx, cfg, target, directImageUrls, "message-image"),
+      describeQuotedImage(
+        pluginCtx,
+        cfg,
+        quoted?.imageUrl,
+        quoted?.imageHash,
+        target,
+      ),
+      imageTagsForMain(pluginCtx, cfg, target, directImages, "message-image"),
     ]).then(([imageNote, imageTags]) =>
       buildTargetMessage(pluginCtx, e, quoted, imageNote, imageTags),
     );
@@ -111,6 +117,7 @@ async function describeQuotedImage(
   pluginCtx: ChatPluginContext,
   cfg: ChatConfig,
   imageUrl: string | undefined,
+  imageHash: string | undefined,
   target: ChatTarget,
 ): Promise<string | undefined> {
   if (
@@ -132,6 +139,7 @@ async function describeQuotedImage(
       cfg.multimodalWorkingModel,
       pluginCtx.db,
       {
+        hash: imageHash,
         runAIRequest: (request) =>
           pluginCtx.runWithRateLimitGuard(request, {
             userId: target.userId,

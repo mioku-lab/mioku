@@ -12,7 +12,7 @@ import {
   type StructuredUserInput,
 } from "../../manage/group-structured-history";
 import { eventUserId, senderName } from "../../utils/sender";
-import { getEventImageUrls } from "../media/segment";
+import { getEventImages } from "../media/segment";
 import { imageTagsForMain } from "./image-content";
 import { createChatTarget } from "./target";
 import { runChatTurn } from "./run-turn";
@@ -64,17 +64,17 @@ async function prepareBatchContents(
   selfId: string,
   messages: PendingGroupMessage[],
 ): Promise<{ contents: string[]; imageUrls: string[] }> {
-  const imageGroups = messages.map((m) => getEventImageUrls(m.event));
+  const imageGroups = messages.map((m) => getEventImages(m.event));
   const contents = await Promise.all(
     messages.map(async (message, index) => {
-      const urls = imageGroups[index] ?? [];
-      if (urls.length === 0) return message.content;
+      const images = imageGroups[index] ?? [];
+      if (images.length === 0) return message.content;
       const target = createChatTarget(selfId, message.userId, groupId);
       const tags = await imageTagsForMain(
         pluginCtx,
         cfg,
         target,
-        urls,
+        images,
         "batch-image",
       );
       const imageText = tags.join(" ");
@@ -83,7 +83,10 @@ async function prepareBatchContents(
         : imageText;
     }),
   );
-  return { contents, imageUrls: imageGroups.flat() };
+  return {
+    contents,
+    imageUrls: imageGroups.flat().map((image) => image.url),
+  };
 }
 
 /** 冷却期间攒下的消息，冷却结束后一次回顾 */
