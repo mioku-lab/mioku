@@ -24,6 +24,7 @@ export async function synthesizeAudioSource(
     text: trimmed,
     textLang: detectAudioLanguage(trimmed),
     mediaType: "wav",
+    // TODO(资源包): 从已启用人格卡读取参考音频与文字稿
   });
 
   if (!result?.filePath) return null;
