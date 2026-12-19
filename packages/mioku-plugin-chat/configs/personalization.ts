@@ -39,7 +39,7 @@ export const PERSONALIZATION_CONFIG: {
 
   typo: {
     enabled: false,
-    probability: 0.08,
+    probability: 0.03,
     maxPerTurn: 1,
     minChars: 6,
   },

@@ -287,7 +287,7 @@ ${AUDIO_MODE_LINE[audioStrength]}`);
   lines.push(`
 ### 工具调用格式
 - 决定用工具时，必须走 API 提供的结构化 tool_calls 机制。
-- web_search 和 web_read_page 在单次对话里有次数上限，不要反复重试。`);
+- web_search 和 web_read_page 每轮回复合计有调用次数上限，达到后不要在本轮重试；下一轮回复会重新计数。`);
 
   appendEmojiSection(lines, ctx, emojiStrength);
 

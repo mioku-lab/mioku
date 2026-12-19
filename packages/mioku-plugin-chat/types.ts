@@ -91,7 +91,7 @@ export interface PseudoHumanConfig {
 /**
  * 错别字模拟配置
  *
- * 按概率在发出前改动一条回复里的一个字，不交给模型决定。
+ * 按概率在发出前把一个字换成音近的错字，不交给模型决定。
  */
 export interface TypoConfig {
   enabled: boolean;
@@ -203,7 +203,7 @@ export interface SearxngConfig {
   defaultLimit: number;
   // 最大上限
   maxLimit: number;
-  // 允许的最大搜索次数
+  // 每轮回复内 web_search/web_read_page 的合计调用上限，下一轮重置
   maxSearchCount: number;
 }
 
