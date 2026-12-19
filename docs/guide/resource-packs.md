@@ -1,0 +1,140 @@
+---
+title: 资源包
+description: 人格卡和表情包的格式、源仓库以及在 WebUI 中浏览下载的方法。
+---
+
+# 资源包
+
+人格卡和表情包通过独立的资源包分发，包括提示词、样式、情绪示例、表情图片和可选的参考音频
+
+Mioku目前有两个官方资源库：
+
+- [persona-packs](https://github.com/mioku-lab/persona-packs)：人格卡
+- [sticker-packs](https://github.com/mioku-lab/sticker-packs)：表情包
+
+## 在 WebUI 中使用
+
+打开 WebUI 的「资源包」页面，可以看到当前源仓库里的资源包，按人格卡或表情包筛选，也可以搜索标题、标签和来源。
+
+下载会把 `.mioku-pack` 校验后解压到：
+
+```text
+data/chat/packs/<sourceId>/<kind>/<name>/<version>/
+```
+
+资源包源可以在「源仓库」里管理。每个源支持填写：
+
+- 名称：只用于界面显示。
+- 仓库地址：例如 `https://github.com/owner/repo`。
+- 索引地址：索引 JSON 的 HTTP(S) 地址。填写 GitHub 仓库且留空时，会使用 `releases/latest/download/index.json`。
+- 下载代理：可选，例如 `https://gh-proxy.com/`。代理只用于 `github.com` 和 `raw.githubusercontent.com`，失败时会回退到直连。
+
+## 仓库结构
+
+两个仓库使用相同的顶层结构：
+
+```text
+packs/<name>/
+  pack.json
+  cover.png
+  LICENSE
+  content/
+```
+
+人格卡的 `content/`：
+
+```text
+content/
+  persona.md
+  style.json
+  emotions.json      # 可选
+  voice/             # 可选，预留 TTS 参考音频
+```
+
+表情包的 `content/`：
+
+```text
+content/
+  stickers.json
+  images/<character>/<sticker>.png
+```
+
+`pack.json` 的 `id` 必须与目录名一致，只使用小写字母、数字和连字符。例如：
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "example",
+  "kind": "persona",
+  "version": "1.0.0",
+  "title": "小满",
+  "description": "一个爱凑热闹、说话直接的群聊搭子。",
+  "tags": ["日常", "示例"],
+  "license": "MIT",
+  "compatibility": { "minChatVersion": "3.7.0" },
+  "content": {
+    "persona": "content/persona.md",
+    "style": "content/style.json",
+    "emotions": "content/emotions.json"
+  }
+}
+```
+
+`kind` 只能是 `persona` 或 `sticker`。`version` 使用 semver，是资源包自己的版本，和仓库的 `package.json` 版本不是同一个东西。
+
+表情包通过 `content/stickers.json` 描述角色和表情：
+
+```json
+{
+  "characters": [{ "id": "xiaoman", "name": "小满" }],
+  "stickers": [
+    {
+      "id": "happy",
+      "character": "xiaoman",
+      "label": "开心",
+      "file": "content/images/xiaoman/happy.png"
+    }
+  ]
+}
+```
+
+`label` 是表情含义的描述。聊天侧接入后按这个字段选择表情，所以不要依赖文件名表达含义。
+
+### TTS 参考音频
+
+人格卡可以带参考音频
+
+```json
+{
+  "content": {
+    "persona": "content/persona.md",
+    "tts": {
+      "default": "ja-normal",
+      "references": [
+        {
+          "id": "ja-normal",
+          "label": "日语日常",
+          "file": "content/voice/ja-normal.mp3",
+          "prompt": "content/voice/ja-normal.txt",
+          "promptLang": "ja"
+        }
+      ]
+    }
+  }
+}
+```
+
+`prompt` 是与音频内容一致的文字稿，`promptLang` 取 `zh`、`en`、`ja`、`ko`、`yue`。支持 mp3、wav、ogg、flac、opus、m4a。参考音频来自他人时，要在包内注明来源和许可，不得使用未经授权的真人声音。
+
+自建仓库可以直接复制一个官方仓库的 `scripts/`、`.github/` 和 `package.json`，改掉 `packKind`、仓库地址和资源包内容，再按同样的方式打标签发布。只要最终索引地址能通过 HTTP(S) 访问，WebUI 就能添加它。
+
+## 约束
+
+- 资源包内不能有脚本或可执行文件。允许的类型是 JSON、Markdown、纯文本、常见图片和音频格式；根目录必须有 `LICENSE`。
+- 单个包最多 2000 个文件，解压后不超过 128 MiB。
+- 包内路径不能指向包外，不能包含符号链接或隐藏文件。
+- `id` 在同一个源内唯一；`version` 发布后不要复用。修改包内容后要提升 `pack.json` 的 `version`。
+- 资源包不包含模型、API Key、群号、权限、记忆或其他运行时配置。
+- 下载时会核对索引里的 SHA-256，并检查压缩包路径、文件类型和体积。
+
+自定义索引需要提供同结构的 `index.json`，并且所有资源包的压缩包必须能从索引中的 HTTP(S) 地址下载。源地址由用户自己配置，WebUI 只负责读取和校验，不会信任资源包里的脚本。

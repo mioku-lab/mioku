@@ -94,7 +94,8 @@ config/service/
 ```text
 data/
 ├── chat/
-│   └── sessions.json
+│   ├── sessions.json
+│   └── packs/                # 从 WebUI 下载的资源包
 └── 60s/
     └── data.json
 ```
