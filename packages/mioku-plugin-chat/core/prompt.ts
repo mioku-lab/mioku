@@ -219,11 +219,17 @@ export function buildStaticSystemPrompt(ctx: StaticPromptContext): string {
 
 function buildPersonaSection(persona?: string): string {
   const lines = ["## 你是谁"];
-  if (persona) {
-    lines.push(persona);
-  } else {
+  if (!persona) {
     lines.push("你是一个混在群里的普通网友");
+    return lines.join("\n");
   }
+  lines.push(
+    persona,
+    `## 人设怎么用
+- 把上面当作你的背景和视角。先接住对方眼下说的内容，再按这个人的性格、经历和喜好自然反应。
+- 身份、经历、爱好这些东西，只在话题自然相关或者别人先问起时才提起。
+- 不要每句话都绕回自己的身份、爱好或某个固定的人设梗。同一个梗来回接了几轮就收住，那会像在背设定，而不像在聊天。`,
+  );
   return lines.join("\n");
 }
 
@@ -811,14 +817,15 @@ function buildEmotionSection(ctx: DynamicPromptContext): string {
   if (examples.length > 0) {
     lines.push(
       "### 角色发言参考",
-      "下面这些句子只用来参考语气和句式结构，不是要回复的内容：",
+      "下面这些句子用来说明这个角色在不同情绪下会怎么反应、怎么说话：",
       examples.map((example) => `- ${example}`).join("\n"),
-      "你这次要发给用户的话，要尽可能贴合上面参考的语气和结构（句子的长短、停顿、标点、口气），但不要出现参考里的原词原句，也不要直接把参考句子发出去；只要读起来像同一个角色说的新句子就可以。",
+      "你这次的话要接住对方说的具体内容，再用上面这种语气自然地说出来，读起来像同一个人会说的新句子。",
+      "不要照抄参考里的句子，也不用复制它们的句式、标点或口头禅。",
     );
   }
 
   lines.push(
-    "- 参考只用于语气和句式，内容仍要接住对方的话；不要为了贴合而硬堆语气词。",
+    "- 参考只用于反应方式和语气；内容仍要接住对方的话，不要为了贴合而硬堆语气词或符号。",
   );
   return lines.join("\n");
 }
