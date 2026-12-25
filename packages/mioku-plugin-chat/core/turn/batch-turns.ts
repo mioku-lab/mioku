@@ -1,4 +1,3 @@
-import type { MessageEvent, MiokuContext } from "mioku";
 import type { ChatPluginContext } from "../../context";
 import type { ChatConfig, ReviewMessages, TargetMessage } from "../../types";
 import {
@@ -12,8 +11,7 @@ import {
   type StructuredUserInput,
 } from "../../manage/group-structured-history";
 import { eventUserId, senderName } from "../../utils/sender";
-import { getEventImages } from "../media/segment";
-import { imageTagsForMain } from "./image-content";
+import { prepareEventContent } from "./message-content";
 import { createChatTarget } from "./target";
 import { runChatTurn } from "./run-turn";
 
@@ -56,7 +54,7 @@ function mergedTargetMessage(
   };
 }
 
-/** 批处理消息的正文，图片按主模型能力转成标记/描述 */
+/** 批处理消息的正文，按消息补齐引用、@、图片描述与其他消息段 */
 async function prepareBatchContents(
   pluginCtx: ChatPluginContext,
   cfg: ChatConfig,
@@ -64,28 +62,20 @@ async function prepareBatchContents(
   selfId: string,
   messages: PendingGroupMessage[],
 ): Promise<{ contents: string[]; imageUrls: string[] }> {
-  const imageGroups = messages.map((m) => getEventImages(m.event));
-  const contents = await Promise.all(
-    messages.map(async (message, index) => {
-      const images = imageGroups[index] ?? [];
-      if (images.length === 0) return message.content;
-      const target = createChatTarget(selfId, message.userId, groupId);
-      const tags = await imageTagsForMain(
+  const prepared = await Promise.all(
+    messages.map((message) =>
+      prepareEventContent(
         pluginCtx,
         cfg,
-        target,
-        images,
+        createChatTarget(selfId, message.userId, groupId),
+        message.event,
         "batch-image",
-      );
-      const imageText = tags.join(" ");
-      return message.content
-        ? `${message.content} ${imageText}`
-        : imageText;
-    }),
+      ),
+    ),
   );
   return {
-    contents,
-    imageUrls: imageGroups.flat().map((image) => image.url),
+    contents: prepared.map((item) => item.content),
+    imageUrls: prepared.flatMap((item) => item.imageUrls),
   };
 }
 
@@ -176,7 +166,7 @@ export async function runQueuedMessages(
 
     const cfg = pluginCtx.configProvider(groupId);
     const pendingMessages = queue.map((item) =>
-      toPendingGroupMessage(item.event, messageText(ctx, item.event)),
+      toPendingGroupMessage(item.event, ctx.text(item.event) || ""),
     );
     const prepared = await prepareBatchContents(
       pluginCtx,
@@ -225,22 +215,4 @@ export async function runQueuedMessages(
   } catch (err) {
     ctx.logger.error(err);
   }
-}
-
-function messageText(ctx: MiokuContext, event: MessageEvent): string {
-  let text = "";
-  try {
-    text = ctx.text(event) || "";
-  } catch {
-    // 消息段异常时按空文本处理
-  }
-  if (!text.trim() && ctx.mentionedBots(event).length > 0) {
-    text = "[@you with no text]";
-  }
-  const extras: string[] = [];
-  for (const seg of event.message ?? []) {
-    if (seg.type === "record") extras.push("[User sent a voice message]");
-    else if (seg.type === "video") extras.push("[User sent a video]");
-  }
-  return [text, ...extras].filter(Boolean).join(" ");
 }

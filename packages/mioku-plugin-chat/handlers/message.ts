@@ -24,10 +24,6 @@ import {
   summarizeHistoryForward,
   summarizeHistoryVideo,
 } from "../core/media/history-media";
-import {
-  buildStructuredUserMessages,
-  structuredInputOf,
-} from "../manage/group-structured-history";
 import { processChat } from "../core/turn/live-message";
 import { decideReplyGate, REPLY_GATE_HISTORY_COUNT } from "../core/reply-gate";
 
@@ -68,7 +64,9 @@ export function createMessageHandler(
     const replyBot = ctx.pickReplyBot(e);
     const actorSelfId = String(replyBot?.bot_id ?? e.self_id ?? "").trim();
 
-    const quotedBot = groupId ? await isQuotingBot(e, ctx) : null;
+    const quotedBot = groupId
+      ? await isQuotingBot(e, ctx, actorSelfId)
+      : null;
     const weakTrigger = Boolean(nicknameHit) || Boolean(quotedBot);
     const directedAtBot = atBot || weakTrigger;
 
@@ -243,7 +241,7 @@ async function analyzeMessageMedia(
   }
 }
 
-/** 所有群消息都入库，供话题、风格样本与结构化历史使用 */
+/** 所有群消息都入库，供话题、风格样本与记忆使用 */
 function recordForLearning(
   pluginCtx: ChatPluginContext,
   e: MessageEvent,
@@ -275,11 +273,6 @@ function recordForLearning(
       timestamp: msg.timestamp,
     });
     await humanize.topicTracker.onMessage(sessionId);
-    pluginCtx.groupStructuredHistory.append(
-      sessionId,
-      buildStructuredUserMessages([structuredInputOf(msg)]),
-      pluginCtx.configProvider(groupId).groupStructuredHistoryTtlMs,
-    );
   };
   record().catch((err) =>
     ctx.logger.error(`[learning] always-on record failed: ${err}`),

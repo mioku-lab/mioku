@@ -64,8 +64,8 @@ export interface DynamicPromptContext extends TurnPrompt {
   targetContentIncluded?: boolean;
   /** 与结构化历史重复、应从群聊记录里去掉的消息 id */
   excludeHistoryMessageIds?: Set<string>;
-  /** 结构化历史已覆盖的时间段；早于这个时间的文本记录才保留 */
-  excludeHistoryAfter?: number;
+  /** 结构化历史已经带着的机器人发言时间，直接从文本记录里去掉避免复读 */
+  excludeOwnHistoryAfter?: number;
 }
 
 type Strength = ConstraintStrength;
@@ -611,8 +611,9 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
     const id = String(msg.messageId ?? "").trim();
     if (id && exclude?.has(id)) return false;
     if (
-      ctx.excludeHistoryAfter !== undefined &&
-      msg.timestamp >= ctx.excludeHistoryAfter
+      msg.role === "assistant" &&
+      ctx.excludeOwnHistoryAfter !== undefined &&
+      msg.timestamp >= ctx.excludeOwnHistoryAfter
     ) {
       return false;
     }
