@@ -36,7 +36,7 @@ data/chat/packs/<sourceId>/<kind>/<name>/<version>/
 ```text
 packs/<name>/
   pack.json
-  cover.png
+  avatar.png
   LICENSE
   content/
 ```
@@ -59,6 +59,8 @@ content/
   images/<character>/<sticker>.png
 ```
 
+头像用于 WebUI 列表展示，使用透明背景的大头照，建议 256×256 的方形 PNG；不要使用带背景的封面大图。资源包列表只展示头像、标题和简短描述，详细内容在下载后读取。
+
 `pack.json` 的 `id` 必须与目录名一致，只使用小写字母、数字和连字符。例如：
 
 ```json
@@ -69,6 +71,7 @@ content/
   "version": "1.0.0",
   "title": "小满",
   "description": "一个爱凑热闹、说话直接的群聊搭子。",
+  "avatar": "avatar.png",
   "tags": ["日常", "示例"],
   "license": "MIT",
   "compatibility": { "minChatVersion": "3.7.0" },
@@ -131,9 +134,11 @@ content/
 ## 约束
 
 - 资源包内不能有脚本或可执行文件。允许的类型是 JSON、Markdown、纯文本、常见图片和音频格式；根目录必须有 `LICENSE`。
+- `pack.json` 必须声明 `avatar`，它是唯一的列表图片；旧的 `cover` 字段已移除，不再读取。
 - 单个包最多 2000 个文件，解压后不超过 128 MiB。
 - 包内路径不能指向包外，不能包含符号链接或隐藏文件。
 - `id` 在同一个源内唯一；`version` 发布后不要复用。修改包内容后要提升 `pack.json` 的 `version`。
+- `content.emotions` 中每个情绪的 `examples` 必须有 5–10 条，全部使用该角色的原话；非中文原台词要翻译成自然中文，不能保留日文假名，也不要用仿写或重复句子补数。
 - 资源包不包含模型、API Key、群号、权限、记忆或其他运行时配置。
 - 下载时会核对索引里的 SHA-256，并检查压缩包路径、文件类型和体积。
 
