@@ -99,7 +99,6 @@ export async function runChat(
     config,
     aiService,
     triggerSkillRole: toolCtx.triggerSkillRole,
-    emojiAgent: humanize.emojiAgent,
   });
   const structured =
     toolCtx.groupId && turn.structuredHistory?.currentUserInputs.length
@@ -299,7 +298,6 @@ export async function runChat(
     return {
       messages: [],
       toolCalls: allToolCalls,
-      emojiPath: null,
       protocolMessages: response.turnMessages,
     };
   }
@@ -329,23 +327,8 @@ export async function runChat(
     cleanedText = humanize.emotionAgent.cleanEmotionMarkers(cleanedText).trim();
   }
 
-  let emojiPath: string | null = null;
-  let finalText = cleanedText;
-  if (cleanedText.trim()) {
-    if (toolCtx.mediaSent) {
-      finalText = humanize.emojiAgent.cleanStickerIntent(cleanedText);
-    } else {
-      const sticker = await humanize.emojiAgent.processStickerResponse(
-        cleanedText,
-        humanizeInput,
-      );
-      finalText = sticker.cleanedText;
-      if (sticker.success && sticker.emojiPath) emojiPath = sticker.emojiPath;
-    }
-  }
-
   const finalMessages = mergeQuoteMarkerUnits(
-    splitOutgoingUnits(finalText),
+    splitOutgoingUnits(cleanedText),
   ).filter((unit) => unit.trim() && unit.trim() !== "---");
   let outgoingMessages: string[];
   if (stream && stream.sent.length > 0) {
@@ -378,7 +361,6 @@ export async function runChat(
   return {
     messages: outgoingMessages,
     toolCalls: allToolCalls,
-    emojiPath,
     protocolMessages: response.turnMessages,
   };
 }

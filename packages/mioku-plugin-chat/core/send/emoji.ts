@@ -58,18 +58,3 @@ export async function sendEmojiToTarget(
     }
   }
 }
-
-/** 往群里发贴纸 */
-export async function sendGroupEmoji(
-  ctx: MiokuContext,
-  bot: Bot | undefined,
-  groupId: string,
-  emojiPath: string | null | undefined,
-): Promise<boolean> {
-  return sendEmojiToTarget(
-    ctx,
-    bot,
-    { type: "group", group_id: groupId },
-    emojiPath,
-  );
-}

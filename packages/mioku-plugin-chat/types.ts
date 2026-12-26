@@ -455,7 +455,6 @@ export interface ToolContext {
 export interface ChatResult {
   messages: string[];
   toolCalls: ToolCallRecord[];
-  emojiPath: string | null;
   protocolMessages: unknown[];
 }
 

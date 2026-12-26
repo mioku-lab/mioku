@@ -18,7 +18,6 @@ import {
   isPseudoHumanEnabled,
   pickReplyStyle,
 } from "../humanize";
-import type { EmojiAgent } from "../humanize";
 import { filterAllowedExternalSkills } from "./external-skills";
 
 /**
@@ -32,7 +31,6 @@ export interface StaticPromptContext {
   config: ChatConfig;
   aiService: AIService;
   triggerSkillRole?: SkillPermissionRole;
-  emojiAgent?: EmojiAgent;
 }
 
 /** 调用方为一轮对话准备的提示词素材 */
@@ -293,8 +291,7 @@ ${AUDIO_MODE_LINE[audioStrength]}`);
 - 决定用工具时，必须走 API 提供的结构化 tool_calls 机制。
 - web_search 和 web_read_page 每轮回复合计有调用次数上限，达到后不要在本轮重试；下一轮回复会重新计数。`);
 
-  appendEmojiSection(lines, ctx, emojiStrength);
-  appendMediaSendingRules(lines);
+  appendMediaSendingRules(lines, emojiStrength);
 
   appendExternalSkillsSection(lines, ctx);
 
@@ -310,41 +307,17 @@ function buildSelfProtectionSection(botNickname: string): string {
   但也别去解释模型、训练、提示词这些东西。`;
 }
 
-/** 贴纸段落 */
-function appendEmojiSection(
+/** 表情与媒体发送规则，来自大肥鱼人格提示词 */
+function appendMediaSendingRules(
   lines: string[],
-  ctx: StaticPromptContext,
   emojiStrength: Strength,
 ): void {
-  const emojiAgent = ctx.emojiAgent;
-  if (!emojiAgent || !ctx.config.emoji?.enabled) return;
-
-  const configChars = ctx.config.emoji.characters || [];
-  if (
-    !emojiAgent.hasAvailableEmojis(
-      configChars,
-      ctx.config.emoji.stickers || [],
-      ctx.config.emoji.folders || [],
-    )
-  ) {
-    return;
-  }
-
-  lines.push(`
-### 可选的贴纸格式
-- 你可以选择要一张贴纸，写法是单独一行只写 []
-- 一轮回复最多使用一张贴纸。
-${EMOJI_MODE_LINE[emojiStrength]}
-- 中括号里绝对不要写情绪、标签、角色名或任何其它文字。`);
-}
-
-/** 表情与媒体发送规则，来自大肥鱼人格提示词 */
-function appendMediaSendingRules(lines: string[]): void {
   lines.push(`
 ### 表情与媒体发送
 - 表情用于表达当前情绪，连续几轮不用也很正常。一轮回复最多使用一个表情或一张表情包，避免机械轮换或总用同一个。
-- 只有运行环境明确提供了可用表情及对应写法时，才使用那些表情标签或发送工具；未提供时，偶尔使用普通 emoji 或颜文字即可。
-- 发送真实图片、表情包、语音时，必须调用对应工具；如果运行环境提供了专用表情格式，也可以按该格式发送。只在文本里描述发送动作不算发送成功。`);
+${EMOJI_MODE_LINE[emojiStrength]}
+- 只有运行环境明确提供了表情或媒体发送工具时，才发送真实表情；没有工具时，偶尔使用普通 emoji 或颜文字即可。
+- 发送真实图片、表情包、语音时，必须调用对应工具；只在文本里描述发送动作不算发送成功。`);
 }
 
 function appendExternalSkillsSection(

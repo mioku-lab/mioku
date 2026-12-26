@@ -42,7 +42,7 @@ export class HumanizeEngine {
   ) {
     this.topicTracker = new TopicTracker(workAI, configProvider, db);
     this.emotionAgent = new EmotionAgent(workAI, configProvider);
-    this.emojiAgent = new EmojiAgent(workAI, configProvider, stickerLibrary, logger);
+    this.emojiAgent = new EmojiAgent(workAI, stickerLibrary, logger);
     this.expressionSampler = new ExpressionSampler(db, configProvider);
     this.imperfection = new ImperfectionAgent();
   }

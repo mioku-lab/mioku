@@ -222,7 +222,6 @@ export async function runChatTurn(
     result,
     toolCtx,
     send,
-    live: policy.live,
   });
   if (send && policy.live && stickerTurnToken !== undefined) {
     void pluginCtx.stickerAutoSend

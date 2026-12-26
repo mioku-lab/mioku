@@ -74,10 +74,6 @@ export class StickerAutoSendManager {
     return this.generationOf(sessionId);
   }
 
-  noteStickerSent(sessionId: string): void {
-    this.markSent(sessionId);
-  }
-
   async afterReply(input: StickerAutoSendInput): Promise<void> {
     if (this.disposed) return;
     if (!input.live || input.replyType === "notice") return;
@@ -85,7 +81,7 @@ export class StickerAutoSendManager {
     const cfg = input.cfg;
     const auto = cfg.emoji?.autoSend;
     if (!cfg.emoji?.enabled || !auto?.enabled) return;
-    if (input.result.emojiPath || input.toolCtx.mediaSent) return;
+    if (input.toolCtx.mediaSent) return;
     if (this.hasSentMediaTool(input.result)) return;
 
     const text = input.result.messages.join("\n").trim();
@@ -173,7 +169,7 @@ export class StickerAutoSendManager {
     const cfg = this.deps.getConfig(input.target.groupId);
     const auto = cfg.emoji?.autoSend;
     if (!cfg.emoji?.enabled || !auto?.enabled) return;
-    if (input.toolCtx.mediaSent || input.result.emojiPath) return;
+    if (input.toolCtx.mediaSent) return;
     const cooldownMs = clampNumber(auto.cooldownMs, 0, 3_600_000, 20_000);
     if (this.isCoolingDown(sessionId, cooldownMs)) return;
 

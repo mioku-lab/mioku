@@ -22,6 +22,13 @@ export function normalizeStickerId(value: string): string {
     .replace(/^(?:data\/chat\/)?meme\//i, "");
 }
 
+export function selectionKeyFromStickerId(value: string): string {
+  const id = normalizeStickerId(value);
+  const folder = id.split("/").slice(0, -1).join("/");
+  const packFolder = folder.split("/").pop() ?? "";
+  return packFolder.startsWith("pack-") ? packFolder : folder;
+}
+
 function splitQuery(query: string): string[] {
   return query
     .split(/[\s,，。.、;；!！?？:：/\\|]+/)
@@ -116,12 +123,6 @@ export class StickerLibrary {
     return this.entries;
   }
 
-  getCharacters(): string[] {
-    return Array.from(
-      new Set(this.getEntriesSync().map((entry) => entry.character)),
-    ).sort((a, b) => a.localeCompare(b));
-  }
-
   hasAny(filter: StickerFilter = {}): boolean {
     return this.filterEntries(this.getEntriesSync(), filter).length > 0;
   }
@@ -141,6 +142,11 @@ export class StickerLibrary {
     const stickers = new Set(
       (filter.stickers ?? []).map((item) => normalizeStickerId(String(item))),
     );
+    const stickerFolderKeys = new Set(
+      Array.from(stickers)
+        .map((id) => selectionKeyFromStickerId(id))
+        .filter(Boolean),
+    );
 
     return entries.filter((entry) => {
       if (character && entry.character.toLowerCase() !== character) {
@@ -155,18 +161,13 @@ export class StickerLibrary {
       ) {
         return false;
       }
-      if (stickers.size > 0 && !stickers.has(normalizeStickerId(entry.id))) {
-        return false;
+      if (stickers.size > 0) {
+        const exact = stickers.has(normalizeStickerId(entry.id));
+        const byFolder = stickerFolderKeys.has(entry.selectionKey);
+        if (!exact && !byFolder) return false;
       }
       return true;
     });
-  }
-
-  getById(id: string): StickerEntry | undefined {
-    const normalized = normalizeStickerId(id);
-    return this.getEntriesSync().find(
-      (entry) => normalizeStickerId(entry.id) === normalized,
-    );
   }
 
   async search(
