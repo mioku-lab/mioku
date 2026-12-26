@@ -21,6 +21,7 @@ import { getBotRole, getGroupInfoData } from "../../utils/group";
 import { runChat } from "../chat-engine";
 import type { TurnPrompt } from "../prompt";
 import { loadChatHistory } from "../history/group-history";
+import { buildGroupSituation, renderGroupSituation } from "../group/situation";
 import { buildToolContext } from "./tool-context";
 import { finalizeChatTurn } from "./finalize";
 
@@ -35,6 +36,8 @@ interface TurnPolicy {
   personalSession: boolean;
   /** 由真实消息事件触发 */
   live: boolean;
+  /** 是否允许边生成边发送，主动/接话轮先完整生成再判断是否发送 */
+  stream: boolean;
 }
 
 /** 各触发来源的差异集中在这里；群事件上下文对所有群聊轮次生效 */
@@ -46,14 +49,16 @@ const TURN_POLICIES: Record<SessionTurnSource, TurnPolicy> = {
     structuredHistory: true,
     personalSession: true,
     live: true,
+    stream: true,
   },
   poke: {
     replyType: "poked",
     rateLimitLabel: () => "poke",
     humanize: "full",
-    structuredHistory: true,
+    structuredHistory: false,
     personalSession: false,
     live: true,
+    stream: false,
   },
   cooldown: {
     replyType: "review",
@@ -62,6 +67,7 @@ const TURN_POLICIES: Record<SessionTurnSource, TurnPolicy> = {
     structuredHistory: true,
     personalSession: false,
     live: true,
+    stream: true,
   },
   "dynamic-delay": {
     replyType: "review",
@@ -70,6 +76,7 @@ const TURN_POLICIES: Record<SessionTurnSource, TurnPolicy> = {
     structuredHistory: true,
     personalSession: false,
     live: true,
+    stream: true,
   },
   "queued-message": {
     replyType: "comment",
@@ -78,6 +85,25 @@ const TURN_POLICIES: Record<SessionTurnSource, TurnPolicy> = {
     structuredHistory: true,
     personalSession: false,
     live: true,
+    stream: true,
+  },
+  ambient: {
+    replyType: "ambient",
+    rateLimitLabel: (t) => (t.groupId ? "ambient-group" : "ambient"),
+    humanize: "full",
+    structuredHistory: true,
+    personalSession: false,
+    live: false,
+    stream: false,
+  },
+  proactive: {
+    replyType: "proactive",
+    rateLimitLabel: (t) => (t.groupId ? "proactive-group" : "proactive"),
+    humanize: "full",
+    structuredHistory: false,
+    personalSession: false,
+    live: false,
+    stream: false,
   },
   "chat-runtime": {
     replyType: "reply",
@@ -85,6 +111,7 @@ const TURN_POLICIES: Record<SessionTurnSource, TurnPolicy> = {
     structuredHistory: false,
     personalSession: true,
     live: false,
+    stream: true,
   },
 };
 
@@ -108,6 +135,12 @@ export interface ChatTurnRequest {
   replyType?: ReplyContextType;
   /** false：只生成不发送 */
   send?: boolean;
+  /** 覆盖本轮是否流式发送 */
+  stream?: boolean;
+  /** 发送前最后检查；返回 false 则放弃发送和入库 */
+  beforeSend?: () => boolean;
+  /** 覆盖记忆检索用的查询文本 */
+  memoryQuery?: string;
 }
 
 /** 跑一轮对话：准备上下文 → 调模型 → 发送入库；被限流时返回 null */
@@ -122,6 +155,7 @@ export async function runChatTurn(
   const { target, cfg, event } = req;
   const { groupId, selfId, sessionId, userId } = target;
   const send = req.send !== false;
+  const stream = send && (req.stream ?? policy.stream);
 
   const stickerTurnToken = policy.live
     ? pluginCtx.stickerAutoSend.beginTurn(target.sessionId)
@@ -145,6 +179,26 @@ export async function runChatTurn(
       : { groupName: event?.group_name, memberCount: undefined },
   ]);
   const targetMessage = await req.targetMessage;
+  const botNickname = resolveBotNickname(ctx, cfg, selfId, event);
+  const situation = groupId && !isNotice
+    ? buildGroupSituation({
+        history,
+        selfId,
+        botNicknames: [botNickname, ...(cfg.nicknames || [])],
+        excludeMessageIds: targetMessage.messageId
+          ? new Set([String(targetMessage.messageId)])
+          : undefined,
+      })
+    : undefined;
+  const openQuestionQuery =
+    replyType === "poked"
+      ? situation?.openQuestions
+          .map(
+            (question) =>
+              `${question.userName}: ${question.content}`,
+          )
+          .join("\n")
+      : "";
   const memoryContext = isNotice
     ? ""
     : await buildMemoryContext(pluginCtx, {
@@ -152,7 +206,9 @@ export async function runChatTurn(
         sessionId,
         userId,
         userName: targetMessage.userName,
-        query: memoryQueryOf(targetMessage, history),
+        query:
+          req.memoryQuery ??
+          (openQuestionQuery || memoryQueryOf(targetMessage, history)),
       });
 
   const structuredHistory =
@@ -167,7 +223,7 @@ export async function runChatTurn(
       : undefined;
 
   const prompt: TurnPrompt = {
-    botNickname: resolveBotNickname(ctx, cfg, selfId, event),
+    botNickname,
     botRole,
     isGroup: Boolean(groupId),
     groupName: groupInfo.groupName,
@@ -180,6 +236,9 @@ export async function runChatTurn(
       history,
     ),
     ...(isNotice ? {} : buildEventContexts(pluginCtx, target, history)),
+    ...(situation
+      ? { situationContext: renderGroupSituation(situation), situation }
+      : {}),
     ...(memoryContext ? { memoryContext } : {}),
     sessionId,
     replyType,
@@ -193,7 +252,8 @@ export async function runChatTurn(
     event,
     authEvents: req.authEvents ?? (event ? [event] : []),
     pendingImageUrls: req.pendingImageUrls,
-    stream: send,
+    stream,
+    knownUserIds: collectKnownUserIds(history, targetMessage, target),
   });
   const run = () =>
     runChat(pluginCtx, {
@@ -214,6 +274,12 @@ export async function runChatTurn(
       })
     : await run();
   if (!result) return null;
+  if (req.beforeSend && !req.beforeSend()) {
+    ctx.logger.debug(
+      `[chat-turn] send cancelled before finalize | session=${sessionId} source=${req.source}`,
+    );
+    return null;
+  }
 
   await finalizeChatTurn(pluginCtx, {
     target,
@@ -223,7 +289,21 @@ export async function runChatTurn(
     toolCtx,
     send,
   });
-  if (send && policy.live && stickerTurnToken !== undefined) {
+  if (
+    send &&
+    groupId &&
+    !result.suppressed &&
+    req.source !== "proactive"
+  ) {
+    pluginCtx.proactiveManager.onBotSpoke(groupId, selfId);
+    pluginCtx.ambientReply.onBotSpoke(groupId);
+  }
+  if (
+    send &&
+    policy.live &&
+    !result.suppressed &&
+    stickerTurnToken !== undefined
+  ) {
     void pluginCtx.stickerAutoSend
       .afterReply({
         target,
@@ -243,6 +323,20 @@ export async function runChatTurn(
       });
   }
   return result;
+}
+
+function collectKnownUserIds(
+  history: ChatMessage[],
+  targetMessage: TargetMessage,
+  target: ChatTarget,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const message of history) {
+    if (message.userId) ids.add(String(message.userId));
+  }
+  if (targetMessage.userId) ids.add(String(targetMessage.userId));
+  if (target.userId) ids.add(String(target.userId));
+  return ids;
 }
 
 function memoryQueryOf(target: TargetMessage, history: ChatMessage[]): string {

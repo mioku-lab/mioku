@@ -20,6 +20,7 @@ export interface ToolContextInput {
   pendingImageUrls?: string[];
   /** 为 false 时不边生成边发送 */
   stream: boolean;
+  knownUserIds?: Set<string>;
 }
 
 function roleOf(ctx: MiokuContext, event: ChatTurnEvent): SkillPermissionRole {
@@ -57,11 +58,13 @@ export function buildToolContext(
     ctx,
     event,
     sessionId: target.sessionId,
+    selfId: target.selfId,
     groupId: target.groupId,
     userId: target.userId,
     triggerSkillRole: resolveTriggerSkillRole(ctx, input.authEvents),
     config: cfg,
     aiService,
+    knownUserIds: input.knownUserIds,
     ...(memory ? { memory } : {}),
     pendingImageUrls: input.pendingImageUrls,
     onTextContent: input.stream

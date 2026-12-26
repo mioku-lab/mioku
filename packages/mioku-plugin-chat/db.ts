@@ -12,6 +12,7 @@ import type {
   ImageRecord,
   MediaSummaryKind,
   MediaSummaryRecord,
+  GroupProactiveState,
 } from "./types";
 import { toOptionalId } from "./utils/record";
 
@@ -226,6 +227,8 @@ export interface ChatDatabase {
     since: number,
     limit?: number,
   ): GroupEventRecord[];
+  getProactiveState(groupId: string): GroupProactiveState | null;
+  saveProactiveState(state: GroupProactiveState): void;
   pruneGroupEventsOlderThan(timestamp: number): number;
   pruneMessagesOlderThan(timestamp: number): number;
   pruneTopicsOlderThan(timestamp: number): number;
@@ -320,6 +323,14 @@ export async function initDatabase(): Promise<ChatDatabase> {
     CREATE INDEX IF NOT EXISTS idx_group_events_group ON group_events(group_id, timestamp);
     CREATE INDEX IF NOT EXISTS idx_group_events_kind ON group_events(group_id, kind, timestamp);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_group_events_key ON group_events(event_key);
+
+    CREATE TABLE IF NOT EXISTS group_proactive_state (
+      group_id TEXT PRIMARY KEY,
+      self_id TEXT,
+      last_proactive_at INTEGER,
+      consecutive_unanswered INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS images (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -468,6 +479,26 @@ export async function initDatabase(): Promise<ChatDatabase> {
       SELECT * FROM group_events
       WHERE group_id = $groupId AND kind = $kind AND timestamp >= $since
       ORDER BY timestamp DESC LIMIT $limit
+    `),
+    getProactiveState: select<{
+      group_id: string;
+      self_id: string | null;
+      last_proactive_at: number | null;
+      consecutive_unanswered: number;
+      updated_at: number;
+    }>(`
+      SELECT * FROM group_proactive_state WHERE group_id = $groupId
+    `),
+    upsertProactiveState: command(`
+      INSERT INTO group_proactive_state
+        (group_id, self_id, last_proactive_at, consecutive_unanswered, updated_at)
+      VALUES
+        ($groupId, $selfId, $lastProactiveAt, $consecutiveUnanswered, $updatedAt)
+      ON CONFLICT(group_id) DO UPDATE SET
+        self_id = COALESCE(excluded.self_id, self_id),
+        last_proactive_at = COALESCE(excluded.last_proactive_at, last_proactive_at),
+        consecutive_unanswered = excluded.consecutive_unanswered,
+        updated_at = excluded.updated_at
     `),
     pruneGroupEvents: command(`
       DELETE FROM group_events WHERE timestamp < $before
@@ -769,6 +800,28 @@ export async function initDatabase(): Promise<ChatDatabase> {
         $keywords: updates.keywords ?? current.keywords,
         $messageCount: updates.messageCount ?? current.message_count,
         $updatedAt: updates.updatedAt ?? Date.now(),
+      });
+    },
+
+    getProactiveState(groupId: string): GroupProactiveState | null {
+      const row = stmts.getProactiveState.get({ $groupId: groupId });
+      if (!row) return null;
+      return {
+        groupId: row.group_id,
+        selfId: row.self_id ?? undefined,
+        lastProactiveAt: row.last_proactive_at ?? undefined,
+        consecutiveUnanswered: Number(row.consecutive_unanswered) || 0,
+        updatedAt: row.updated_at,
+      };
+    },
+
+    saveProactiveState(state: GroupProactiveState): void {
+      stmts.upsertProactiveState.run({
+        $groupId: state.groupId,
+        $selfId: state.selfId ?? null,
+        $lastProactiveAt: state.lastProactiveAt ?? null,
+        $consecutiveUnanswered: state.consecutiveUnanswered,
+        $updatedAt: state.updatedAt,
       });
     },
 

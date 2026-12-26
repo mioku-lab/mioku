@@ -20,8 +20,10 @@ import { DEFAULT_GROUPS_CONFIG } from "../configs/groups";
 import { mergeGroupOverrides } from "../utils/group-config";
 import {
   mergeChatConfig,
+  normalizeAmbientConfig,
   normalizeIdList,
   normalizeMediaAnalysisBlacklist,
+  normalizeProactiveConfig,
 } from "../utils/config";
 import { isRecord } from "../utils/record";
 import { LEGACY_API_KEY_SENTINEL, type RoleModels } from "./ai-roles";
@@ -161,6 +163,14 @@ export async function createChatConfigStore(
     merged.whitelistGroups = normalizeIdList(merged.whitelistGroups);
     merged.blacklistGroups = normalizeIdList(merged.blacklistGroups);
     merged.mediaAnalysisBlacklistUsers = normalizeMediaAnalysisBlacklist(merged);
+    merged.proactive = normalizeProactiveConfig(
+      merged.proactive,
+      SETTINGS_CONFIG.proactive,
+    );
+    merged.ambient = normalizeAmbientConfig(
+      merged.ambient,
+      SETTINGS_CONFIG.ambient,
+    );
     Reflect.deleteProperty(merged, "imageAnalysisBlacklistUsers");
 
     merged.memory = normalizeMemoryConfig(merged.memory);

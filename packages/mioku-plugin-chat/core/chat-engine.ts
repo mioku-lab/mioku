@@ -27,7 +27,12 @@ import {
   splitOutgoingUnits,
 } from "./media/markdown-message";
 import { prepareImageUrlsForModel } from "./media/image-compress";
-import { cleanMarkers } from "./engine/reply-text";
+import {
+  cleanMarkers,
+  extractNoReply,
+  stripPokeNarration,
+} from "./engine/reply-text";
+import { normalizeLiteralNewlines } from "./text/newlines";
 import { createReplyStream } from "./engine/reply-stream";
 import {
   buildRequestMessages,
@@ -302,10 +307,29 @@ export async function runChat(
     };
   }
 
+  const allowNoReply =
+    prompt.replyType === "ambient" || prompt.replyType === "proactive";
+  const noReply = extractNoReply(response.content || "");
+  if (allowNoReply && noReply.suppressed && allToolCalls.length === 0) {
+    aiService.finalizeUsage?.(usageId, {
+      sentUserMessages: 1,
+      sentAssistantMessages: 0,
+    });
+    log.info(`[chat-engine] Session ${sessionId} done | model chose NO_REPLY`);
+    return {
+      messages: [],
+      toolCalls: allToolCalls,
+      protocolMessages: response.turnMessages,
+      suppressed: true,
+    };
+  }
+
   const failedToolCalls = allToolCalls.filter((toolCall) =>
     isToolErrorResult(toolCall.result),
   );
-  let cleanedText = cleanMarkers(response.content || "");
+  let cleanedText = normalizeLiteralNewlines(
+    cleanMarkers(allowNoReply ? noReply.text : (response.content || "")),
+  );
   if (failedToolCalls.length > 0 && !cleanedText.trim()) {
     cleanedText = await generateToolFailureReply(
       ai,
@@ -325,6 +349,9 @@ export async function runChat(
       }
     }
     cleanedText = humanize.emotionAgent.cleanEmotionMarkers(cleanedText).trim();
+  }
+  if (prompt.replyType === "poked") {
+    cleanedText = stripPokeNarration(cleanedText);
   }
 
   const finalMessages = mergeQuoteMarkerUnits(

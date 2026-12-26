@@ -4,6 +4,8 @@ export type SessionTurnSource =
   | "cooldown"
   | "dynamic-delay"
   | "poke"
+  | "ambient"
+  | "proactive"
   | "chat-runtime";
 
 interface SessionTurnEntry<T> {

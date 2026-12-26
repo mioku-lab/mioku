@@ -3,6 +3,31 @@ import {
   isQuoteMarkerOnlyUnit,
 } from "../media/markdown-message";
 import { cleanStreamSegment, createThinkTagStreamFilter } from "./reply-text";
+import { normalizeLiteralNewlines } from "../text/newlines";
+
+function expandStreamUnit(unit: string): string[] {
+  if (unit.includes("<MARKDOWN>")) {
+    return [normalizeLiteralNewlines(unit)];
+  }
+  const lines = normalizeLiteralNewlines(unit)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const merged: string[] = [];
+  let pendingQuotes: string[] = [];
+  for (const line of lines) {
+    if (isQuoteMarkerOnlyUnit(line)) {
+      pendingQuotes.push(line);
+      continue;
+    }
+    merged.push(
+      pendingQuotes.length ? [...pendingQuotes, line].join("\n") : line,
+    );
+    pendingQuotes = [];
+  }
+  if (pendingQuotes.length) merged.push(pendingQuotes.join("\n"));
+  return merged;
+}
 
 export interface ReplyStream {
   /** 模型的增量文本 */
@@ -37,7 +62,7 @@ export function createReplyStream(
 
   const emitUnit = async (unit: string): Promise<void> => {
     const index = unitIndex++;
-    const text = cleanStreamSegment(unit);
+    const text = normalizeLiteralNewlines(cleanStreamSegment(unit));
     if (!text || text === "---") return;
     const sentText = (await emit(text, index, sent.length)) || text;
     sent.push(sentText);
@@ -60,7 +85,9 @@ export function createReplyStream(
           ? [...pendingQuoteMarkers, unit].join("\n")
           : unit;
         pendingQuoteMarkers = [];
-        await emitUnit(merged);
+        for (const messageUnit of expandStreamUnit(merged)) {
+          await emitUnit(messageUnit);
+        }
       }
 
       if (!force) break;

@@ -6,10 +6,10 @@ import {
   detectTriggerSource,
   isGroupAllowed,
 } from "../utils/trigger";
-import { isQuotingBot } from "../utils/quote";
+import { resolveQuote } from "../utils/quote";
 import { toOptionalId } from "../utils/record";
 import { eventUserId, senderName } from "../utils/sender";
-import { segImageHash } from "../utils/segment";
+import { segAtTarget, segImageHash } from "../utils/segment";
 import {
   createMediaProcessingOptions,
   getCardData,
@@ -59,6 +59,13 @@ export function createMessageHandler(
     if (matchMessageCommands && matchMessageCommands(text).length > 0) return;
     if (groupId && !isGroupAllowed(groupId, cfg)) return;
 
+    const replyBot = ctx.pickReplyBot(e);
+    const actorSelfId = String(replyBot?.bot_id ?? e.self_id ?? "").trim();
+    if (groupId) {
+      pluginCtx.proactiveManager.onHumanActivity(groupId, actorSelfId);
+      pluginCtx.ambientReply.onHumanActivity(groupId);
+    }
+
     if (groupId) {
       if (!isMediaAnalysisBlocked(cfg, userId)) {
         await analyzeMessageMedia(pluginCtx, e, cfg, groupId, userId);
@@ -67,14 +74,14 @@ export function createMessageHandler(
     }
 
     const { atBot, nicknameHit } = detectTriggerSource(ctx, e, text, cfg);
-    const replyBot = ctx.pickReplyBot(e);
-    const actorSelfId = String(replyBot?.bot_id ?? e.self_id ?? "").trim();
-
-    const quotedBot = groupId
-      ? await isQuotingBot(e, ctx, actorSelfId)
-      : null;
-    const weakTrigger = Boolean(nicknameHit) || Boolean(quotedBot);
-    const directedAtBot = atBot || weakTrigger;
+    const quote = groupId
+      ? await resolveQuote(e, ctx, actorSelfId, pluginCtx.db)
+      : ({ status: "none" } as const);
+    const quotedBot = quote.status === "resolved" && quote.fromBot;
+    const quotedUnknown = quote.status === "unavailable";
+    const quotedOther = quote.status === "resolved" && !quote.fromBot;
+    const weakTrigger = Boolean(nicknameHit) || quotedUnknown;
+    const directedAtBot = atBot || quotedBot || weakTrigger;
 
     if (!groupId) {
       const triggerKey = `personal:${userId}`;
@@ -89,6 +96,9 @@ export function createMessageHandler(
       return;
     }
 
+    // 引用的是别人的消息且原文还在：这是别人的对话，不要用工作模型再猜
+    if (quotedOther && !atBot) return;
+
     const groupSessionId = `group:${groupId}`;
     if (pluginCtx.cooldownManager.isInCooldown(groupSessionId)) {
       pluginCtx.cooldownManager.collectMessage(
@@ -100,9 +110,19 @@ export function createMessageHandler(
       return;
     }
 
-    if (!directedAtBot) return;
+    if (!directedAtBot) {
+      if (!mentionsOtherMember(e, actorSelfId)) {
+        pluginCtx.ambientReply.consider({
+          groupId,
+          selfId: actorSelfId,
+          event: e,
+          text,
+        });
+      }
+      return;
+    }
 
-    if (weakTrigger && !atBot) {
+    if (weakTrigger && !atBot && !quotedBot) {
       const decision = await decideReplyGate(
         pluginCtx.getAIInstance("working"),
         ctx.logger,
@@ -111,7 +131,8 @@ export function createMessageHandler(
           botNickname:
             cfg.nicknames[0] || replyBot?.nickname || e.bot?.nickname || "Bot",
           nickname: nicknameHit,
-          quotedBot: Boolean(quotedBot),
+          quotedBot: false,
+          quotedUnknown,
           senderName: senderName(e, userId),
           text,
           messageId: e.message_id,
@@ -170,6 +191,15 @@ export function createMessageHandler(
       runTriggeredMessage,
     );
   };
+}
+
+function mentionsOtherMember(e: MessageEvent, selfId: string): boolean {
+  for (const seg of e.message ?? []) {
+    if (seg.type !== "at") continue;
+    const id = String(segAtTarget(seg) ?? "").trim();
+    if (id && id !== selfId && id !== "all" && id !== "everyone") return true;
+  }
+  return false;
 }
 
 /** 群消息里的图片、视频、转发、卡片在后台识别并缓存摘要 */

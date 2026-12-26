@@ -1,3 +1,4 @@
+import type { AmbientReplyConfig, ProactiveConfig } from "../types";
 import { isRecord, type UnknownRecord } from "./record";
 
 function mergeRecords(defaults: object, overrides: unknown): UnknownRecord {
@@ -62,4 +63,57 @@ export function normalizeMediaAnalysisBlacklist(config: object): string[] {
       ? legacy
       : (current ?? legacy);
   return normalizeIdList(source);
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  return Math.floor(clampNumber(value, min, max, fallback));
+}
+
+/** 主动消息配置：保留用户显式开关，数值做范围收敛 */
+export function normalizeProactiveConfig(
+  input: unknown,
+  fallback: ProactiveConfig,
+): ProactiveConfig {
+  const raw = isRecord(input) ? input : {};
+  const minIdle = clampNumber(
+    raw.minIdleMinutes,
+    5,
+    1440,
+    fallback.minIdleMinutes,
+  );
+  const maxIdle = clampNumber(
+    raw.maxIdleMinutes,
+    minIdle,
+    7 * 1440,
+    Math.max(fallback.maxIdleMinutes, minIdle),
+  );
+  const quietHours = String(raw.quietHours ?? fallback.quietHours).trim();
+  return {
+    enabled: Boolean(raw.enabled),
+    groups: normalizeIdList(raw.groups),
+    minIdleMinutes: minIdle,
+    maxIdleMinutes: maxIdle,
+    quietHours: /^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(quietHours)
+      ? quietHours
+      : "",
+    maxUnanswered: clampInt(raw.maxUnanswered, 1, 5, fallback.maxUnanswered),
+  };
+}
+
+/** 非唤醒接话配置：只保留开关与目标群 */
+export function normalizeAmbientConfig(
+  input: unknown,
+  fallback: AmbientReplyConfig,
+): AmbientReplyConfig {
+  const raw = isRecord(input) ? input : {};
+  return {
+    enabled: Boolean(raw.enabled ?? fallback.enabled),
+    groups: normalizeIdList(raw.groups),
+  };
 }

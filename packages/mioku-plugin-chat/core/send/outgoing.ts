@@ -9,6 +9,7 @@ import {
   MARKDOWN_OPEN_TAG,
   splitOutgoingUnits,
 } from "../media/markdown-message";
+import { normalizeLiteralNewlines } from "../text/newlines";
 
 /** 发送目标：有 groupId 发群，否则私聊 userId */
 export interface SendTarget {
@@ -46,7 +47,7 @@ export function expandOutgoingLines(text: string): string[] {
       continue;
     }
 
-    const lineParts = normalizeActionLineBreaks(unit)
+    const lineParts = normalizeActionLineBreaks(normalizeLiteralNewlines(unit))
       .split(/\n+/)
       .map((part) => part.trim())
       .filter(Boolean);

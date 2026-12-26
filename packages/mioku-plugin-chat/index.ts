@@ -40,6 +40,8 @@ import {
 import { createChatRuntime } from "./runtime/chat-runtime";
 import { createMessageHandler } from "./handlers/message";
 import { createGroupEventHandler } from "./handlers/group-events";
+import { ProactiveManager } from "./core/proactive/manager";
+import { AmbientReplyManager } from "./manage/ambient-reply";
 import { createPokeHandler } from "./handlers/poke";
 import { registerChatCommands } from "./commands";
 import type { ChatPluginContext, ChatHandlerState } from "./context";
@@ -244,7 +246,17 @@ export default definePlugin({
         (matchMessageCommands?.(text).length ?? 0) > 0,
     });
 
-    const pluginCtx: ChatPluginContext = {
+    let pluginCtx!: ChatPluginContext;
+    const proactiveManager = new ProactiveManager({
+      getPluginCtx: () => pluginCtx,
+      configProvider,
+    });
+    const ambientReply = new AmbientReplyManager({
+      getPluginCtx: () => pluginCtx,
+      configProvider,
+      logger: ctx.logger,
+    });
+    pluginCtx = {
       ctx,
       configProvider,
       getConfig: configStore.get,
@@ -279,7 +291,13 @@ export default definePlugin({
       }),
       sessionTurnScheduler,
       runWithRateLimitGuard: rateLimitGuard.run.bind(rateLimitGuard),
+      proactiveManager,
+      ambientReply,
     };
+    proactiveManager.start();
+    ctx.handle("runtime:ready", () => {
+      proactiveManager.onRuntimeReady();
+    });
 
     const skillCleanupTimer = setInterval(
       () => skillManager.cleanup(),
@@ -326,6 +344,8 @@ export default definePlugin({
       configStore.dispose();
       aiService.removeChatRuntime();
       aiService.removeSkill?.("sticker");
+      proactiveManager.dispose();
+      ambientReply.dispose();
       stickerAutoSend.dispose();
       stickerLibrary.dispose();
       pluginCtx.groupEvents.dispose();

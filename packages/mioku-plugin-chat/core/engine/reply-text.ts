@@ -1,5 +1,28 @@
 const FUNCTIONAL_BRACKET_PREFIX =
   /\[(at|reply|poke|audio|emotion):[^\]\n]*\]?/gi;
+const NO_REPLY_MARKER = /\[NO_REPLY\]/gi;
+const POKE_NARRATION_LINE =
+  /^\s*(?:[（(【\[*]*\s*)?(?:我)?(?:先)?(?:戳回去|戳你一下|戳了你一下|戳你|戳了戳你|反戳回去)(?:了|啦|喽|咯|呀|喔|哦)?\s*(?:[）)】\]*。.!！?？~～]*\s*)?$/u;
+
+/** 被戳时的纯动作描述行不能当消息发出去；真实动作走工具。 */
+export function stripPokeNarration(text: string): string {
+  return String(text || "")
+    .split("\n")
+    .filter((line) => !POKE_NARRATION_LINE.test(line))
+    .join("\n")
+    .trim();
+}
+
+/** 主动开口时模型可以用它放弃这次发言 */
+export function extractNoReply(text: string): { text: string; suppressed: boolean } {
+  const source = String(text || "");
+  const suppressed = NO_REPLY_MARKER.test(source);
+  NO_REPLY_MARKER.lastIndex = 0;
+  return {
+    text: suppressed ? source.replace(NO_REPLY_MARKER, "") : source,
+    suppressed,
+  };
+}
 
 /** 去掉思考块和模型泄露的工具调用标签，功能标记保留给发送阶段解析 */
 export function cleanMarkers(text: string): string {

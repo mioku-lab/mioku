@@ -29,7 +29,9 @@ export type ReplyContextType =
   | "idle"
   | "review"
   | "poked"
-  | "notice";
+  | "notice"
+  | "ambient"
+  | "proactive";
 
 /** 合并回复的多条消息 */
 export interface ReviewMessages {
@@ -211,6 +213,28 @@ export interface DynamicDelayConfig {
 }
 
 /**
+ * 群聊主动消息配置
+ * enabled 总开关；groups 为空表示全部群，非空时只在这些群生效
+ */
+export interface ProactiveConfig {
+  enabled: boolean;
+  groups: string[];
+  minIdleMinutes: number;
+  maxIdleMinutes: number;
+  quietHours: string;
+  maxUnanswered: number;
+}
+
+/**
+ * 非唤醒群消息接话配置
+ * enabled 总开关；groups 为空表示全部群，非空时只在这些群生效
+ */
+export interface AmbientReplyConfig {
+  enabled: boolean;
+  groups: string[];
+}
+
+/**
  * SearXNG 网页搜索配置
  */
 export interface SearxngConfig {
@@ -308,6 +332,8 @@ export interface ChatConfig {
   cooldownAfterReplyMs: number;
   aiRequestLimits: AIRequestLimitConfig;
   dynamicDelay: DynamicDelayConfig;
+  proactive: ProactiveConfig;
+  ambient: AmbientReplyConfig;
   emotion: EmotionConfig;
   /** 选中的情绪主题包 id；空串表示使用内联 emotion */
   emotionTheme: string;
@@ -427,11 +453,14 @@ export interface ToolContext {
   ctx: MiokuContext;
   event?: ChatTurnEvent;
   sessionId: string;
+  selfId: string;
   groupId?: string;
   userId: string;
   triggerSkillRole: SkillPermissionRole;
   config: ChatConfig;
   aiService: AIService;
+  /** 本轮上下文里出现过的成员，动作工具只允许指向这些人 */
+  knownUserIds?: Set<string>;
   /** AI 每产出一条文本就立即发送（流式），返回首条消息 id */
   onTextContent?: (
     text: string,
@@ -456,6 +485,17 @@ export interface ChatResult {
   messages: string[];
   toolCalls: ToolCallRecord[];
   protocolMessages: unknown[];
+  /** 模型选择这次不回复，不发送也不开启冷却 */
+  suppressed?: boolean;
+}
+
+/** 主动消息的持久化状态，只按群记一个，避免重启后重复催问 */
+export interface GroupProactiveState {
+  groupId: string;
+  selfId?: string;
+  lastProactiveAt?: number;
+  consecutiveUnanswered: number;
+  updatedAt: number;
 }
 
 /**

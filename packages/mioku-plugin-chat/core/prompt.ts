@@ -19,13 +19,7 @@ import {
   pickReplyStyle,
 } from "../humanize";
 import { filterAllowedExternalSkills } from "./external-skills";
-
-/**
- * ==================== （TODO） ====================
- *
- * TODO(主动消息)
- *
- */
+import type { GroupSituation } from "./group/situation";
 
 export interface StaticPromptContext {
   config: ChatConfig;
@@ -45,6 +39,9 @@ export interface TurnPrompt {
   memoryContext?: string;
   styleSamples?: string;
   eventContext?: string;
+  /** 群聊现场：上次发言后的变化、可能悬着的话题等 */
+  situationContext?: string;
+  situation?: GroupSituation;
   recallMarks?: Map<string, string>;
   replyType: ReplyContextType;
   reviewMessages?: ReviewMessages;
@@ -252,15 +249,20 @@ function buildResponseFormatSection(
   lines.push(`你输出的正文就是你要发到群里的消息，会被直接发出去。
 - **只输出最终要说的话。不要写思考过程、推理、分析或内心独白。**
 - 不要解释你在做什么、为什么这么做，直接把想说的话说出来。
-- **多条消息：正文里每一个换行都会被当成一条独立的消息发出去。**
-  - 想说几条就换几次行；**想分条就用真正的换行**，不要把几句话挤在一行里。
+- **每一行就是一条独立的消息。** 想分条就真的换行，每条只占一行：
+  第一句想说的话
+  第二句接着说的话
+  上面的写法会发成两条消息；说一句就只写一行，不要把一句话拆成多行。
+  **不要用 "\\n" 这两个字符表示换行，也不要把几条挤在一行里。**
 - [at:...]、[reply:...] 这类动作标记如果要单独成为一种动作，就让它们单独占一行。
+- **文字只用于说出口的话。** 不要写"戳回去""我戳了你一下"这类自己动作的描写，
+  需要真的戳人就调用工具（没有工具时用 [poke:<user_id>] 独占一行）。
 - **不要用 Markdown 语法**（标题、列表、加粗、代码块）。群里显示出来就是乱码。
   唯一例外是按下面的 Markdown 截图格式包裹的内容。
 
 ### 正文里的特殊动作（会被自动解析，并从消息里删掉）
 - 用 [at:<user_id>] 在正文里 @ 某人（<user_id> 是聊天记录里显示的对方账号）
-- 用 [poke:123456] 戳某人一下。注意：打算戳人的时候**不要**用文字描述这个动作。
+- 想戳人时，优先调用 poke_member 工具；没有这个工具时用 [poke:123456] 单独占一行。
 - 用 [reply:message_id] 放在行首，用来引用回复那条消息（把聊天记录里 # 后面的
   message_id 原样抄下来，可能带字母，例如 [reply:P2rW...pMB]）
 - **可以在不同行用多个 [reply:xxx] 引用多条消息。**`);
@@ -378,6 +380,7 @@ export function buildDynamicUserContext(ctx: DynamicPromptContext): string {
   }
 
   if (ctx.eventContext) sections.push(ctx.eventContext);
+  if (ctx.situationContext) sections.push(ctx.situationContext);
 
   // 情绪只给一句语气提示，放在背景之前；不再用长例句接管最后一屏。
   if (!isNotice && !isPseudoHumanEnabled(ctx.config)) {
@@ -421,11 +424,44 @@ export function buildDynamicUserContext(ctx: DynamicPromptContext): string {
 
   // 当前这一批永远放最后：模型先读背景，最后才看到"现在要回什么"。
   sections.push(buildCurrentTurnSection(ctx));
+  if (!isNotice) sections.push(buildOutputReminder(ctx.replyType));
 
   return sections.join("\n\n");
 }
 
 function buildCurrentTurnSection(ctx: DynamicPromptContext): string {
+  if (ctx.replyType === "poked") {
+    const time = new Date(ctx.targetMessage.timestamp);
+    const timeStr = `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
+    const askerQuestion = ctx.situation?.openQuestions
+      .filter((question) => question.userId === ctx.targetMessage.userId)
+      .at(-1);
+    const hint = askerQuestion
+      ? `\n提醒：戳你的人 ${askerQuestion.userName} 在 ${formatClock(askerQuestion.timestamp)} 问过「${clipText(askerQuestion.content, 100)}」，之后还没看到明确回复。`
+      : "";
+    return `## >>> 现在 <<<
+[${timeStr}] ${ctx.targetMessage.userName}（${ctx.targetMessage.userId}）戳了你一下。
+这是提醒，不是一条提问，也不是在叫你解释"怎么了"。${hint}`;
+  }
+
+  if (ctx.replyType === "proactive") {
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    return `## >>> 现在 <<<
+现在是 ${timeStr}。没有新消息在等你回复，这是你自己决定是否开口的时机。`;
+  }
+
+  if (ctx.replyType === "ambient") {
+    if (ctx.targetContentIncluded) {
+      return `## >>> 现在 <<<
+你看到了当前这条群消息；它没有直接叫你。决定要不要自然接一句。`;
+    }
+    return buildTargetMessageSection(ctx.targetMessage, ctx.reviewMessages).replace(
+      "## >>> 这次要回的消息 <<<",
+      "## >>> 当前看到的消息（没有直接叫你）<<<",
+    );
+  }
+
   if (ctx.reviewMessages && isMultiUserInteraction(ctx.reviewMessages)) {
     const users = Array.from(new Set(ctx.reviewMessages.userNames))
       .filter(Boolean)
@@ -447,6 +483,15 @@ function buildCurrentTurnSection(ctx: DynamicPromptContext): string {
     ctx.targetMessage,
     ctx.reviewMessages,
   ).replace("## >>> 这次要回的消息 <<<", `## >>> ${label} <<<`);
+}
+
+function formatClock(timestamp: number): string {
+  const date = new Date(timestamp);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+function clipText(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
 function buildInjectedSections(
@@ -473,6 +518,8 @@ function buildReplyContextSection(
     review: () => buildReviewGuidance(isMulti, lengthStrength),
     poked: () => buildPokedGuidance(lengthStrength),
     notice: () => buildNoticeGuidance(),
+    ambient: () => buildAmbientGuidance(),
+    proactive: () => buildProactiveGuidance(),
   };
   return ["## 这次的回复", ...builders[replyType]()].join("\n");
 }
@@ -505,16 +552,38 @@ function buildCommentGuidance(length: Strength): string[] {
   ].filter(Boolean);
 }
 
-/**
- * 冷场主动开口。
- TODO(主动消息)。
- */
+/** 旧版冷场场景的提示词，保留给历史调用；现在的主动消息走 proactive 场景。 */
 function buildIdleGuidance(length: Strength): string[] {
   return [
     "群里很久没人说话了，你决定冒个泡。",
     "先看群聊记录。如果有和你人设相关、你感兴趣的内容，就接一句。再看看有没有群友的问题还悬着没解决。都没有的话，观察大家说话的风格，发一条能自然融进去的消息。也可以复读群友发过的某句好笑的话，或者记录里反复出现的口头禅。",
     IDLE_LENGTH[length],
   ].filter(Boolean);
+}
+
+function buildAmbientGuidance(): string[] {
+  return [
+    "这不是在叫你，你只是看到了群里的这条消息。",
+    "只有在确实有话可说、能自然接上时才开口；不要用‘你怎么了’‘叫我干嘛’这种被叫到的口吻，也不要抢别人的对话。",
+    "如果没什么自然或有信息量的内容，只输出 [NO_REPLY]，不要发任何别的内容。",
+  ];
+}
+
+function buildProactiveGuidance(): string[] {
+  return [
+    "群里安静了一阵，这是你自己决定开的口，不是回复某个人。",
+    "只能接群聊记录里真实存在的话头、还悬着的问题，或你确实能补充的内容；不要凭空换话题、不要假装刚做了什么、不要用‘在吗’‘怎么没人说话’制造动静。",
+    "如果现在没有自然且有信息量的话可说，只输出 [NO_REPLY]，不要发任何别的内容。",
+  ];
+}
+
+function buildOutputReminder(replyType: ReplyContextType): string {
+  if (replyType === "ambient" || replyType === "proactive") {
+    return `## 输出前确认
+只写最终要说的话，每行一条消息；不要用文字描写动作，也不要把工具调用写进正文。确实需要动作或查资料时正常调用工具。想分条就真的换行，不要把换行写成反斜杠加 n。没有自然要说的，只输出 [NO_REPLY]。`;
+  }
+  return `## 输出前确认
+只写最终要说的话，每行一条消息；不要写动作描写（例如“戳回去”）。想分条就真的换行，不要把换行写成反斜杠加 n。`;
 }
 
 function buildReviewGuidance(isMulti: boolean, length: Strength): string[] {
@@ -543,8 +612,10 @@ function buildNoticeGuidance(): string[] {
 
 function buildPokedGuidance(length: Strength): string[] {
   return [
-    "有人在群里戳了你一下，多半是闹着玩，或者想让你注意群里发生了什么。",
-    "别把这当成必须郑重回应的事。先看群里有没有值得接的内容，没有就简单打个招呼或者关心一句。不用为被戳紧张。",
+    "有人戳了你一下。这是提醒你看一眼群里或找你，不是一条需要追问原因的提问。",
+    "先看上面的群聊现场和聊天记录：如果戳你的人或群里正有一个还没被回应的问题/话题，就先接那个；如果没有正在等你的内容，就简单自然地应一声。",
+    "不要一被戳就反问“怎么了”“找我有事吗”，也不要把戳当成必须郑重处理的事。",
+    "想戳回去就调用 poke_member（或用动作标记），不要在文字里说“戳回去”。",
     POKED_LENGTH[length],
   ].filter(Boolean);
 }
@@ -605,9 +676,14 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
     }
     return true;
   });
-  const historyTitle = ctx.targetContentIncluded
-    ? "## 群聊记录（用于理解上下文）"
-    : "## 群聊记录";
+  const initiativeTurn =
+    ctx.replyType === "poked" ||
+    ctx.replyType === "ambient" ||
+    ctx.replyType === "proactive";
+  const historyTitle =
+    ctx.targetContentIncluded || initiativeTurn
+      ? "## 群聊记录（用于理解上下文）"
+      : "## 群聊记录";
   const emptyText = `${historyTitle}\n（${ctx.targetContentIncluded ? "没有更早的消息" : "最近没有消息"}）`;
   if (all.length === 0) return emptyText;
 
@@ -678,10 +754,14 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
 
   const omittedLine = omitted > 0 ? `\n（更早的 ${omitted} 条消息已省略）` : "";
 
+  const focusLine = initiativeTurn
+    ? "-- 不要把这整段记录当成要逐条回复的任务；只结合此刻要做的事看相关部分。 --"
+    : "-- 优先回应当前这一批消息，不要重复你上一句的立场。 --";
+
   return `${historyTitle}${omittedLine}
 ${mergedLines.join("\n")}
 -- 这些群聊记录用于理解当前对话的语境；可以自然引用相关上下文，但不要机械总结或复述旧事。 --
--- 优先回应当前这一批消息，不要重复你上一句的立场。 --
+${focusLine}
 -- 某条消息后面跟着的 #id 就是它的 message_id，用 [reply:id] 引用它。 --
 -- 以「你自己」开头的是你之前说过的话；更早的已经省略，不要复读。 --
 -- 消息末尾的 [已被某人撤回] 表示这条消息已经被撤回了。 --`;

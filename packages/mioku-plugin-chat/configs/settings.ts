@@ -49,4 +49,16 @@ export const SETTINGS_CONFIG = {
     baseDelayMs: 30_000,
     maxDelayMs: 300_000,
   },
+  proactive: {
+    enabled: false,
+    groups: [],
+    minIdleMinutes: 60,
+    maxIdleMinutes: 180,
+    quietHours: "23:00-08:00",
+    maxUnanswered: 1,
+  },
+  ambient: {
+    enabled: false,
+    groups: [],
+  },
 };

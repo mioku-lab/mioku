@@ -4,6 +4,7 @@ import type { ToolContext } from "../types";
 import type { SkillSessionManager } from "../manage/skill-session";
 import { filterAllowedExternalSkills } from "./external-skills";
 import { createInfoTools } from "./tools/info";
+import { createActionTools } from "./tools/action";
 import { createLoadSkillTool } from "./tools/load-skill";
 import { createWebSearchTool, createWebReadPageTool } from "./tools/web";
 import {
@@ -18,6 +19,7 @@ export function createTools(
   const tools: AITool[] = [];
 
   tools.push(...createInfoTools(toolCtx));
+  tools.push(...createActionTools(toolCtx));
   tools.push(
     ...createMemoryTools(
       toolCtx,

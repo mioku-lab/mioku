@@ -28,6 +28,9 @@ export function createPokeHandler(
     if (!cfg.model && !cfg.apiKey) return;
     if (!groupId || !isGroupAllowed(groupId, cfg)) return;
 
+    pluginCtx.proactiveManager.onHumanActivity(groupId, selfId);
+    pluginCtx.ambientReply.onHumanActivity(groupId);
+
     const lastPoke = pokeCooldowns.get(groupId) ?? 0;
     if (Date.now() - lastPoke < POKE_COOLDOWN_MS) return;
     pokeCooldowns.set(groupId, Date.now());

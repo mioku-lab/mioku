@@ -14,7 +14,7 @@ export interface FinalizeTurnInput {
   target: ChatTarget;
   cfg: ChatConfig;
   event?: ChatTurnEvent;
-  result: Pick<ChatResult, "messages">;
+  result: Pick<ChatResult, "messages" | "suppressed">;
   toolCtx: Pick<ToolContext, "sentMessageIndices" | "sentMessageIds">;
   send: boolean;
 }
@@ -28,7 +28,7 @@ export async function finalizeChatTurn(
   const { ctx, sessionManager, audioService } = pluginCtx;
   const { selfId, groupId, sessionId } = target;
 
-  if (!input.send) {
+  if (!input.send || input.result.suppressed) {
     sessionManager.touch(sessionId);
     return;
   }

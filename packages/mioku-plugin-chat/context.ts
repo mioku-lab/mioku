@@ -21,6 +21,8 @@ import type { SessionTurnScheduler } from "./manage/session-turn-scheduler";
 import type { MemoryEngine } from "./memory";
 import type { StickerAutoSendManager } from "./sticker/auto-send";
 import type { MatchMessageCommands } from "./types";
+import type { ProactiveManager } from "./core/proactive/manager";
+import type { AmbientReplyManager } from "./manage/ambient-reply";
 
 export type RunRateLimitGuard = RateLimitGuard["run"];
 
@@ -51,6 +53,8 @@ export interface ChatPluginContext {
   queueProcessor: QueueProcessor;
   sessionTurnScheduler: SessionTurnScheduler;
   runWithRateLimitGuard: RunRateLimitGuard;
+  proactiveManager: ProactiveManager;
+  ambientReply: AmbientReplyManager;
 }
 
 export interface ChatRuntimeState {
