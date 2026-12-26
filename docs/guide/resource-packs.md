@@ -140,7 +140,7 @@ content/
 
 在 OneBot v11（NapCat 等）和 ICQQ 上，表情会以 QQ 动画表情小图发送（OneBot 使用 `sub_type: 1` 和 `[动画表情]` 摘要，ICQQ 使用 `asface`）；其他适配器或平台不支持时自动回退为普通图片。
 
-在 AI 设置的「表情包」页可以开启「回复后自动补表情」，调整触发概率、会话冷却、延迟发送、最短回复字数和意图门控；LLM 也可以调用 `search_stickers`、`send_sticker`、`send_face` 工具主动发送。
+在 AI 设置的「表情包」页可以开启「回复后自动补表情」，调整触发概率、会话冷却、延迟发送、最短回复字数和意图门控；LLM 也可以调用 `search_stickers`、`send_sticker`、`send_face` 工具主动发送。自动补发的表情会作为已发送消息记入群聊上下文，后续对话中 AI 能知道自己发过哪张。
 
 ### TTS 参考音频
 

@@ -14,6 +14,7 @@ import { StickerLibrary } from "../sticker/library";
 export interface EmojiPickResult {
   success: boolean;
   emojiPath?: string;
+  emojiLabel?: string;
 }
 
 export interface EmojiSelectionContext {
@@ -76,6 +77,7 @@ export class EmojiAgent {
     return {
       success: true,
       emojiPath: selected.path,
+      emojiLabel: selected.label,
     };
   }
 

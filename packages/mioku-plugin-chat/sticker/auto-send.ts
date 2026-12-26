@@ -1,4 +1,4 @@
-import type { Logger, MiokuContext } from "mioku";
+import type { Bot, Logger, MiokuContext } from "mioku";
 import type {
   ChatConfig,
   ChatConfigProvider,
@@ -10,7 +10,9 @@ import type {
   TargetMessage,
   ToolContext,
 } from "../types";
+import type { ChatDatabase } from "../db";
 import type { EmojiAgent } from "../humanize";
+import type { GroupStructuredHistoryManager } from "../manage/group-structured-history";
 import { sendStickerToTarget } from "../core/send/emoji";
 import { isRecord } from "../utils/record";
 
@@ -40,6 +42,8 @@ interface StickerAutoSendDeps {
   logger: Logger;
   getConfig: ChatConfigProvider;
   emojiAgent: EmojiAgent;
+  db: ChatDatabase;
+  groupStructuredHistory: GroupStructuredHistoryManager;
   isCommandText?: (text: string) => boolean;
 }
 
@@ -118,6 +122,7 @@ export class StickerAutoSendManager {
       result: input.result,
       toolCtx: input.toolCtx,
       path: pick.emojiPath,
+      label: pick.emojiLabel ?? "表情包",
       delayMs: clampNumber(auto.delayMs, 0, 60_000, 5_000),
     });
   }
@@ -139,6 +144,7 @@ export class StickerAutoSendManager {
       result: ChatResult;
       toolCtx: Pick<ToolContext, "mediaSent">;
       path: string;
+      label: string;
       delayMs: number;
     },
   ): void {
@@ -161,6 +167,7 @@ export class StickerAutoSendManager {
       result: ChatResult;
       toolCtx: Pick<ToolContext, "mediaSent">;
       path: string;
+      label: string;
     },
   ): Promise<void> {
     if (this.disposed) return;
@@ -193,7 +200,37 @@ export class StickerAutoSendManager {
     );
     if (!sent) return;
     this.markSent(sessionId);
+    try {
+      this.recordSentSticker(input.target, cfg, bot, input.label);
+    } catch (error) {
+      this.deps.logger.warn(`[sticker-auto] 写入表情消息失败：${error}`);
+    }
     this.deps.logger.debug(`[sticker-auto] 已发送表情：${input.path}`);
+  }
+
+  private recordSentSticker(
+    target: ChatTarget,
+    cfg: ChatConfig,
+    bot: Bot,
+    label: string,
+  ): void {
+    if (!target.groupId) return;
+    const content = `[已发送表情包：${label.trim() || "表情包"}]`;
+    this.deps.db.saveMessage({
+      sessionId: target.sessionId,
+      role: "assistant",
+      content,
+      userId: String(bot.bot_id),
+      userName: cfg.nicknames[0] || bot.nickname || "Miku",
+      userRole: "member",
+      groupId: target.groupId,
+      timestamp: Date.now(),
+    });
+    this.deps.groupStructuredHistory.append(
+      target.sessionId,
+      [{ role: "assistant", content }],
+      cfg.groupStructuredHistoryTtlMs,
+    );
   }
 
   private clearPending(sessionId: string): void {

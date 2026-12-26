@@ -232,11 +232,14 @@ export default definePlugin({
       aiService,
     );
     const matchMessageCommands = coreCommandMatcher();
+    const groupStructuredHistory = new GroupStructuredHistoryManager();
     const stickerAutoSend = new StickerAutoSendManager({
       ctx,
       logger: ctx.logger,
       getConfig: configStore.provider,
       emojiAgent: humanize.emojiAgent,
+      db,
+      groupStructuredHistory,
       isCommandText: (text) =>
         (matchMessageCommands?.(text).length ?? 0) > 0,
     });
@@ -258,7 +261,7 @@ export default definePlugin({
       skillManager,
       rateLimiter,
       queueManager,
-      groupStructuredHistory: new GroupStructuredHistoryManager(),
+      groupStructuredHistory,
       groupEvents: new GroupEventPerception(db),
       cooldownManager: new CooldownManager({
         scheduler: sessionTurnScheduler,
