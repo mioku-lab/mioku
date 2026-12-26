@@ -22,7 +22,7 @@ interface GroupStructuredHistoryState {
   messages: ChatCompletionMessageParam[];
 }
 
-const DEFAULT_GROUP_STRUCTURED_HISTORY_TTL_MS = 10 * 60_000;
+const DEFAULT_GROUP_STRUCTURED_HISTORY_TTL_MS = 2 * 60 * 60_000;
 const MAX_GROUP_STRUCTURED_HISTORY_MESSAGES = 80;
 
 function trimStructuredHistory(messages: ChatCompletionMessageParam[]): void {

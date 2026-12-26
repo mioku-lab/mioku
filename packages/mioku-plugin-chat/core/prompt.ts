@@ -237,8 +237,6 @@ function buildSpeakingStyleSection(): string {
   return `## 怎么说话
 - 你是对话里的参与者，不是主持人，也不是客服。没必要时不用硬接。
 - 先接住对方这句话里的具体内容，再决定要不要加态度；不要先来一句点评，再补内容。
-- 一条消息只做一件事：回应、表达情绪、或者追问。不要三件事挤在一起。
-- 默认短句。对方没要细节，就不要展开；对方要细节，就直接给细节。
 - 一条消息里最多一个语气词；连续两条不要都用语气词收尾。
 - 不复读自己上一句的开头，不复读群友刚说过的话，不总结群聊。
 - 群里已经有人回答过、或者你之前已经说过的事，不要再说一遍。
@@ -446,13 +444,13 @@ function buildCurrentTurnSection(ctx: DynamicPromptContext): string {
       .join("、");
     return `## >>> 现在 <<<
 这一批来自 ${users || "几个群友"} 的 ${ctx.reviewMessages.contents.length} 条消息。
-只回最后这一批；群聊记录、记忆、旧话题只是背景。
+需要回应的重点在这一批；群聊记录、记忆和旧话题可以用来理解语境。
 先接住其中真正想接的那一条，不要重复你刚才的立场；不要逐条回应，也不要总结群聊。`;
   }
 
   if (ctx.targetContentIncluded) {
     return `## >>> 现在 <<<
-只回最后这一批消息。先接住对方刚说的内容；群聊记录、记忆、旧话题只是背景，不要回应旧消息，也不要重复你上一句的立场。`;
+优先回应当前这一批消息。先接住对方刚说的内容；群聊记录、记忆和旧话题可以帮助你理解语境，但不要自动翻旧账，也不要重复你上一句的立场。`;
   }
 
   const label =
@@ -619,9 +617,10 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
     }
     return true;
   });
-  const emptyText = ctx.targetContentIncluded
-    ? "## 更早的群聊记录（背景，不要主动提）\n（没有更早的消息）"
-    : "## 群聊记录\n（最近没有消息）";
+  const historyTitle = ctx.targetContentIncluded
+    ? "## 群聊记录（用于理解上下文）"
+    : "## 群聊记录";
+  const emptyText = `${historyTitle}\n（${ctx.targetContentIncluded ? "没有更早的消息" : "最近没有消息"}）`;
   if (all.length === 0) return emptyText;
 
   // 保留最近 40 条；如果这些消息跨得太久，按 6 小时窗口收窄，
@@ -689,17 +688,12 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
     return emptyText;
   }
 
-  const omittedLine =
-    omitted > 0
-      ? `\n（更早的 ${omitted} 条消息已省略；不要让它们重新成为话题。）`
-      : "";
-  const title = ctx.targetContentIncluded
-    ? "## 更早的群聊记录（背景，不要主动提）"
-    : "## 群聊记录";
+  const omittedLine = omitted > 0 ? `\n（更早的 ${omitted} 条消息已省略）` : "";
 
-  return `${title}${omittedLine}
+  return `${historyTitle}${omittedLine}
 ${mergedLines.join("\n")}
--- 上面只是背景；只回最后这一批消息，不要总结群聊，不要复述旧事。 --
+-- 这些群聊记录用于理解当前对话的语境；可以自然引用相关上下文，但不要机械总结或复述旧事。 --
+-- 优先回应当前这一批消息，不要重复你上一句的立场。 --
 -- 某条消息后面跟着的 #id 就是它的 message_id，用 [reply:id] 引用它。 --
 -- 以「你自己」开头的是你之前说过的话；更早的已经省略，不要复读。 --
 -- 消息末尾的 [已被某人撤回] 表示这条消息已经被撤回了。 --`;

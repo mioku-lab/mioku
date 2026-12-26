@@ -35,7 +35,7 @@ export const SETTINGS_CONFIG = {
   emojiUsageConstraintStrength: "medium",
   audioUsageConstraintStrength: "medium",
   markdownUsageConstraintStrength: "medium",
-  groupStructuredHistoryTtlMs: 10 * 60_000,
+  groupStructuredHistoryTtlMs: 2 * 60 * 60_000,
   nicknames: ["miku", "未来", "初音"],
   cooldownAfterReplyMs: 20_000,
   aiRequestLimits: {

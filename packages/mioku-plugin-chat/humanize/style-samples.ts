@@ -79,14 +79,11 @@ export class ExpressionSampler {
     if (contents.length === 0) return "";
 
     const picked = this.pickSamples(contents, sampleSize);
-    if (picked.samples.length === 0) return "";
-    return this.render(picked.samples, picked.median);
+    if (picked.length === 0) return "";
+    return this.render(picked);
   }
 
-  private pickSamples(
-    contents: string[],
-    sampleSize: number,
-  ): { samples: string[]; median: number } {
+  private pickSamples(contents: string[], sampleSize: number): string[] {
     const usable: string[] = [];
     for (const raw of contents) {
       const text = raw.replace(/\s+/g, " ").trim();
@@ -96,7 +93,7 @@ export class ExpressionSampler {
       if (OVERUSED_RE.test(text)) continue;
       usable.push(text);
     }
-    if (usable.length === 0) return { samples: [], median: 0 };
+    if (usable.length === 0) return [];
 
     const deduped = Array.from(new Set(usable));
     const sorted = deduped.sort((a, b) => a.length - b.length);
@@ -116,28 +113,18 @@ export class ExpressionSampler {
       used += text.length;
     }
 
-    return { samples: picked, median: this.medianLength(usable) };
+    return picked;
   }
 
-  private render(samples: string[], median: number): string {
+  private render(samples: string[]): string {
     const lines = [
       "<style_samples>",
-      "下面是本群最近几条普通发言，只用来看长度和随意程度。",
-      "不要复述、不要点评、不要模仿其中的具体说法。",
+      "下面是本群最近几条普通发言，只用来看大致的语气、说话方式和随意程度。",
+      "不要复述、不要点评、不要模仿其中的具体说法；回复长短不按这些样本限制。",
       ...samples.map((text) => `- ${text}`),
-      `（本群中位长度是 ${median} 个字，保持在这个量级。）`,
       "</style_samples>",
     ];
     return lines.join("\n");
-  }
-
-  private medianLength(samples: string[]): number {
-    if (samples.length === 0) return 0;
-    const lengths = samples.map((text) => text.length).sort((a, b) => a - b);
-    const mid = Math.floor(lengths.length / 2);
-    return lengths.length % 2 === 0
-      ? Math.round((lengths[mid - 1] + lengths[mid]) / 2)
-      : lengths[mid];
   }
 }
 
