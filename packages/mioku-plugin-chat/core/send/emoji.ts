@@ -10,6 +10,10 @@ const MIME_BY_EXT: Record<string, string> = {
   ".webp": "image/webp",
 };
 
+export type EmojiSendTarget =
+  | { type: "group"; group_id: string }
+  | { type: "private"; user_id: string };
+
 async function fileExists(file: string): Promise<boolean> {
   try {
     await fsPromises.access(file);
@@ -19,36 +23,53 @@ async function fileExists(file: string): Promise<boolean> {
   }
 }
 
-/** 往群里发贴纸，file:// 失败时改用 base64 */
-export async function sendGroupEmoji(
+/** 发送贴纸，file:// 失败时改用 base64 */
+export async function sendEmojiToTarget(
   ctx: MiokuContext,
   bot: Bot | undefined,
-  groupId: string,
+  target: EmojiSendTarget,
   emojiPath: string | null | undefined,
-): Promise<void> {
-  if (!emojiPath) return;
+): Promise<boolean> {
+  if (!emojiPath) return false;
   if (!bot) {
     ctx.logger.error(`[sendEmoji] bot not available, skip sending emoji`);
-    return;
+    return false;
   }
 
-  const target = { type: "group", group_id: groupId } as const;
   try {
     await bot.sendMessage(target, [ctx.segment.image(`file://${emojiPath}`)]);
+    return true;
   } catch {
     try {
       if (!(await fileExists(emojiPath))) {
         ctx.logger.warn(`[Emoji] File not found: ${emojiPath}`);
-        return;
+        return false;
       }
       const buffer = await fsPromises.readFile(emojiPath);
       const ext = path.extname(emojiPath).toLowerCase();
       const mimeType = MIME_BY_EXT[ext] ?? "image/jpeg";
       const dataUrl = `data:${mimeType};base64,${buffer.toString("base64")}`;
       await bot.sendMessage(target, [ctx.segment.image(dataUrl)]);
-      ctx.logger.info(`[Emoji] Sent via base64: ${path.basename(emojiPath)}`);
+      ctx.logger.debug(`[Emoji] Sent via base64: ${path.basename(emojiPath)}`);
+      return true;
     } catch (base64Err) {
       ctx.logger.error(`[Emoji] Base64 also failed: ${base64Err}`);
+      return false;
     }
   }
+}
+
+/** 往群里发贴纸 */
+export async function sendGroupEmoji(
+  ctx: MiokuContext,
+  bot: Bot | undefined,
+  groupId: string,
+  emojiPath: string | null | undefined,
+): Promise<boolean> {
+  return sendEmojiToTarget(
+    ctx,
+    bot,
+    { type: "group", group_id: groupId },
+    emojiPath,
+  );
 }

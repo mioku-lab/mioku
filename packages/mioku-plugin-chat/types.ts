@@ -16,6 +16,10 @@ import type {
 
 export type BotRole = "owner" | "admin" | "member";
 
+export type MatchMessageCommands = (
+  text: string,
+) => Array<{ plugin: string; command: string }>;
+
 export type ConstraintStrength = "low" | "medium" | "high";
 
 /** 回复场景，决定提示词里的回复指引 */
@@ -134,12 +138,28 @@ export interface TopicConfig {
 }
 
 /**
+ * 回复后自动补表情的配置
+ */
+export interface EmojiAutoSendConfig {
+  enabled: boolean;
+  probability: number;
+  cooldownMs: number;
+  delayMs: number;
+  minChars: number;
+  intentGate: boolean;
+  modelAnalysis: boolean;
+}
+
+/**
  * 表情包系统配置
  */
 export interface EmojiConfig {
   enabled: boolean;
   characters: string[];
   stickers: string[];
+  /** 按文件夹/资源包勾选；为空表示全部启用 */
+  folders: string[];
+  autoSend: EmojiAutoSendConfig;
 }
 
 /**
@@ -423,6 +443,8 @@ export interface ToolContext {
   sentMessageIds?: Map<number, string>;
   /** 附到本轮主模型请求的图片 */
   pendingImageUrls?: string[];
+  /** 本轮已经通过工具发过图片/表情 */
+  mediaSent?: boolean;
   /** 群聊记忆；群聊轮次才有 */
   memory?: MemoryEngine;
 }

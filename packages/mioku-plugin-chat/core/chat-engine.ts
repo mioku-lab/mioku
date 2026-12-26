@@ -332,12 +332,16 @@ export async function runChat(
   let emojiPath: string | null = null;
   let finalText = cleanedText;
   if (cleanedText.trim()) {
-    const sticker = await humanize.emojiAgent.processStickerResponse(
-      cleanedText,
-      humanizeInput,
-    );
-    finalText = sticker.cleanedText;
-    if (sticker.success && sticker.emojiPath) emojiPath = sticker.emojiPath;
+    if (toolCtx.mediaSent) {
+      finalText = humanize.emojiAgent.cleanStickerIntent(cleanedText);
+    } else {
+      const sticker = await humanize.emojiAgent.processStickerResponse(
+        cleanedText,
+        humanizeInput,
+      );
+      finalText = sticker.cleanedText;
+      if (sticker.success && sticker.emojiPath) emojiPath = sticker.emojiPath;
+    }
   }
 
   const finalMessages = mergeQuoteMarkerUnits(

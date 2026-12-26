@@ -11,9 +11,10 @@ export {
   PSEUDO_HUMAN_GUIDE,
 } from "./pseudo-human";
 
-import type { AIInstance } from "mioku";
+import type { AIInstance, Logger } from "mioku";
 import type { ChatConfigProvider } from "../types";
 import type { ChatDatabase } from "../db";
+import type { StickerLibrary } from "../sticker/library";
 import { EmojiAgent } from "./emoji-agent";
 import { EmotionAgent } from "./emotion-agent";
 import { TopicTracker } from "./topic";
@@ -36,15 +37,17 @@ export class HumanizeEngine {
     workAI: AIInstance,
     db: ChatDatabase,
     configProvider: ChatConfigProvider,
+    stickerLibrary?: StickerLibrary,
+    logger?: Logger,
   ) {
     this.topicTracker = new TopicTracker(workAI, configProvider, db);
     this.emotionAgent = new EmotionAgent(workAI, configProvider);
-    this.emojiAgent = new EmojiAgent(workAI, configProvider);
+    this.emojiAgent = new EmojiAgent(workAI, configProvider, stickerLibrary, logger);
     this.expressionSampler = new ExpressionSampler(db, configProvider);
     this.imperfection = new ImperfectionAgent();
   }
 
   async init(): Promise<void> {
-    // emojiAgent 直接从文件系统读取，不需要初始化
+    await this.emojiAgent.init();
   }
 }

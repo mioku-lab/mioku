@@ -74,6 +74,16 @@ export const PERSONALIZATION_CONFIG: {
     enabled: true,
     characters: [],
     stickers: [],
+    folders: [],
+    autoSend: {
+      enabled: true,
+      probability: 0.2,
+      cooldownMs: 20_000,
+      delayMs: 5_000,
+      minChars: 3,
+      intentGate: true,
+      modelAnalysis: true,
+    },
   },
 
   expression: {

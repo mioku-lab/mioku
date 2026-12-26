@@ -21,6 +21,8 @@ export interface SkillRuntimeContext {
   session_id: string;
   trigger_role: SkillPermissionRole;
   isMultimodal: boolean;
+  markMediaSent: () => void;
+  hasMediaSent: () => boolean;
 }
 
 /** 每轮回复内联网工具的合计调用上限，下一轮重置 */
@@ -104,6 +106,10 @@ function createSkillRuntimeContext(toolCtx: ToolContext): SkillRuntimeContext {
     session_id: toolCtx.sessionId,
     trigger_role: toolCtx.triggerSkillRole,
     isMultimodal: Boolean(toolCtx.config.isMultimodal),
+    markMediaSent: () => {
+      toolCtx.mediaSent = true;
+    },
+    hasMediaSent: () => Boolean(toolCtx.mediaSent),
   };
 }
 

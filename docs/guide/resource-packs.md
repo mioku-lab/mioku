@@ -22,7 +22,9 @@ Mioku目前有两个官方资源库：
 data/chat/packs/<sourceId>/<kind>/<name>/<version>/
 ```
 
-人格卡还会把其中的人格、说话风格和情绪参考同步到 AI 设置的主题包，并在下载后自动选中最近下载的那一张。表情包会同步到 `data/chat/meme/<角色>/`，在 AI 设置的「表情包」页可以勾选哪些角色和表情可用；下载的表情默认可用，也可以自己导入表情图片或新建文件夹。
+人格卡还会把其中的人格、说话风格和情绪参考同步到 AI 设置的主题包，并在下载后自动选中最近下载的那一张。表情包会同步到 `data/chat/meme/<角色>/`，下载后会自动出现在 AI 设置的「表情包」候选中，并按文件夹（资源包）勾选启用；下载的表情默认可用，也可以自己导入表情图片或新建文件夹。
+
+资源包页面会在索引里检测到新版本时显示更新按钮。点击更新会下载新版本、替换旧版本，并保留该资源包原有的启用/停用状态。资源包内多张表情共享同一个文件夹，勾选一次即启用整个资源包。
 
 资源包源可以在「源仓库」里管理。每个源支持填写：
 
@@ -58,8 +60,13 @@ content/
 ```text
 content/
   stickers.json
-  images/<character>/<sticker>.png
+  images/<character>/1.png
+  images/<character>/1.json
+  images/<character>/2.gif
+  images/<character>/2.json
 ```
+
+一个资源包可以包含多张表情。每张表情图片用数字命名，并在同目录放一个同名的 `<数字>.json` 携带元数据；没有元数据时 JSON 可以写空对象 `{}`，聊天侧会退回使用图片文件名作为表情名称。
 
 头像用于 WebUI 列表展示，使用透明背景的大头照，建议 256×256 的方形 PNG；不要使用带背景的封面大图。资源包列表只展示头像、标题和简短描述，详细内容在下载后读取。
 
@@ -94,16 +101,44 @@ content/
   "characters": [{ "id": "xiaoman", "name": "小满" }],
   "stickers": [
     {
-      "id": "happy",
+      "id": "1",
       "character": "xiaoman",
-      "label": "开心",
-      "file": "content/images/xiaoman/happy.png"
+      "file": "content/images/xiaoman/1.png"
+    },
+    {
+      "id": "2",
+      "character": "xiaoman",
+      "file": "content/images/xiaoman/2.gif"
     }
   ]
 }
 ```
 
-`label` 是表情含义的描述。聊天侧接入后按这个字段选择表情，所以不要依赖文件名表达含义。
+`id` 必须是数字，并且与图片文件名一致。`label` 可选，作为没有元数据时的备用名称；`metadata` 可选，用于指定 `<数字>.json` 的路径，默认取图片同目录的同名 JSON。
+
+`<数字>.json` 的字段：
+
+```json
+{
+  "category": "happy",
+  "emotions": ["happy", "amused"],
+  "description": "卡通角色开心地挥手",
+  "overlay_text": "好耶",
+  "tags": ["挥手", "开心"],
+  "scenes": ["你终于来了", "太好了"]
+}
+```
+
+- `category`：表情分类。
+- `emotions`：情绪标签数组。
+- `description`：表情画面和含义的简短描述。
+- `overlay_text`：图上文字。
+- `tags`：检索关键词数组。
+- `scenes`：适合使用的对话场景数组。
+
+聊天侧的选择和搜索会使用这些字段：安装了 vector 向量模型时使用向量模糊搜索；没有安装或模型未就绪时，使用精确字符匹配。没有元数据字段的表情使用图片文件名作为名称。
+
+在 AI 设置的「表情包」页可以开启「回复后自动补表情」，调整触发概率、会话冷却、延迟发送、最短回复字数和意图门控；LLM 也可以调用 `search_stickers`、`send_sticker`、`send_face` 工具主动发送。
 
 ### TTS 参考音频
 

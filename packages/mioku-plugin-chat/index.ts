@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import { definePlugin, ensureDataDir, type MiokuContext } from "mioku";
 import type { AIInstance, AIModelRole, AIService } from "mioku";
 import type { AudioServiceApi } from "mioku-service-audio";
@@ -48,6 +49,9 @@ import { clearGroupInfoCaches } from "./utils/group";
 import { clearGroupHistoryCaches } from "./core/history/group-history";
 import { clearHistoryImageLookups } from "./core/history/history-image-tag";
 import { clearImageHashCache } from "./core/media/image-analyzer";
+import { StickerLibrary } from "./sticker/library";
+import { StickerAutoSendManager } from "./sticker/auto-send";
+import { createStickerSkill } from "./skills/sticker";
 
 export { resolveRoleInstances };
 
@@ -188,7 +192,18 @@ export default definePlugin({
       queueManager.getQueueLength(`group:${groupId}`),
     );
 
-    const humanize = new HumanizeEngine(workAI, db, configProvider);
+    const stickerLibrary = new StickerLibrary({
+      root: path.join(ensureDataDir("chat"), "meme"),
+      vectors: getService(ctx, VectorService),
+      logger: ctx.logger,
+    });
+    const humanize = new HumanizeEngine(
+      workAI,
+      db,
+      configProvider,
+      stickerLibrary,
+      ctx.logger,
+    );
     await humanize.init();
 
     const pokeCooldowns = new Map<string, number>();
@@ -216,6 +231,15 @@ export default definePlugin({
       getAIInstance,
       aiService,
     );
+    const matchMessageCommands = coreCommandMatcher();
+    const stickerAutoSend = new StickerAutoSendManager({
+      ctx,
+      logger: ctx.logger,
+      getConfig: configStore.provider,
+      emojiAgent: humanize.emojiAgent,
+      isCommandText: (text) =>
+        (matchMessageCommands?.(text).length ?? 0) > 0,
+    });
 
     const pluginCtx: ChatPluginContext = {
       ctx,
@@ -229,6 +253,7 @@ export default definePlugin({
       humanize,
       audioService,
       memory,
+      stickerAutoSend,
       sessionManager,
       skillManager,
       rateLimiter,
@@ -269,7 +294,7 @@ export default definePlugin({
         isRateLimitBlocked: () => rateLimitGuard.isBlocked(),
         processingSet,
       },
-      matchMessageCommands: coreCommandMatcher(),
+      matchMessageCommands,
       pokeCooldowns,
     };
 
@@ -277,6 +302,13 @@ export default definePlugin({
     setPluginRuntimeState("chat", { memory: memory?.api });
 
     aiService.registerChatRuntime(createChatRuntime(pluginCtx));
+    aiService.registerSkill(
+      createStickerSkill({
+        library: stickerLibrary,
+        getConfig: configStore.provider,
+        logger: ctx.logger,
+      }),
+    );
     registerChatCommands(pluginCtx);
 
     ctx.handle("message", createMessageHandler(pluginCtx, handlerState));
@@ -290,6 +322,9 @@ export default definePlugin({
     return () => {
       configStore.dispose();
       aiService.removeChatRuntime();
+      aiService.removeSkill?.("sticker");
+      stickerAutoSend.dispose();
+      stickerLibrary.dispose();
       pluginCtx.groupEvents.dispose();
       pluginCtx.cooldownManager.dispose();
       pluginCtx.queueProcessor.dispose();

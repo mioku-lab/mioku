@@ -41,13 +41,19 @@ export function createMessageHandler(
   return async (e: MessageEvent) => {
     const isGroup = e.message_type === "group";
     const groupId = isGroup ? toOptionalId(e.group_id) : undefined;
+    const userId = eventUserId(e);
+    if (userId && userId !== String(e.self_id ?? "").trim()) {
+      pluginCtx.stickerAutoSend.cancel(
+        groupId ? `group:${groupId}` : `personal:${userId}`,
+      );
+    }
+
     const cfg = await getConfig(groupId);
     if (!isGroup && cfg.ignorePrivateChat) return;
     if (!cfg.model && !cfg.apiKey) return;
     if (!e?.message || !Array.isArray(e.message)) return;
 
     const text = ctx.text(e) || "";
-    const userId = eventUserId(e);
 
     if (!userId || userId === String(e.self_id ?? "").trim()) return;
     if (matchMessageCommands && matchMessageCommands(text).length > 0) return;
