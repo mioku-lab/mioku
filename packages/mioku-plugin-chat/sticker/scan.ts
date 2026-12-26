@@ -43,9 +43,9 @@ function walk(root: string, dir: string, entries: StickerEntry[]): void {
       selectionKey,
       name,
       label: stickerLabel(metadata, name),
-      searchText: [name, character, metadataSearchText(metadata)]
-        .filter(Boolean)
-        .join(" "),
+      searchText: metadata
+        ? metadataSearchText(metadata) || name
+        : name,
       metadata,
     });
   }

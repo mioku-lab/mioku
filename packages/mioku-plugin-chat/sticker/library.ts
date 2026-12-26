@@ -53,17 +53,17 @@ function fieldScore(field: string | undefined, query: string, tokens: string[]):
 
 function exactScore(entry: StickerEntry, query: string, tokens: string[]): number {
   const metadata = entry.metadata;
-  const fields: Array<[string | undefined, number]> = [
-    [entry.name, 6],
-    [entry.character, 3],
-    [metadata?.description, 8],
-    [metadata?.overlayText, 8],
-    [metadata?.label, 6],
-    [metadata?.category, 4],
-    [(metadata?.emotions ?? []).join(" "), 5],
-    [(metadata?.tags ?? []).join(" "), 5],
-    [(metadata?.scenes ?? []).join(" "), 6],
-  ];
+  const fields: Array<[string | undefined, number]> = metadata
+    ? [
+        [metadata.description, 8],
+        [metadata.overlayText, 8],
+        [metadata.label, 6],
+        [metadata.category, 4],
+        [(metadata.emotions ?? []).join(" "), 5],
+        [(metadata.tags ?? []).join(" "), 5],
+        [(metadata.scenes ?? []).join(" "), 6],
+      ]
+    : [[entry.name, 6]];
   return fields.reduce(
     (total, [field, weight]) => total + fieldScore(field, query, tokens) * weight,
     0,
