@@ -35,7 +35,8 @@ function chooseReplyStyle(config: ChatConfig): string {
   const prob = replyStyle.multipleProbability ?? 0;
 
   if (styles.length > 0 && prob > 0 && Math.random() < prob) {
-    return styles[Math.floor(Math.random() * styles.length)];
+    const picked = styles[Math.floor(Math.random() * styles.length)];
+    return base ? `${base}\n随机风格：${picked}` : picked;
   }
   return base;
 }
