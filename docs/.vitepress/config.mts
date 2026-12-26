@@ -257,6 +257,7 @@ export default defineConfig({
       { text: "深入", link: "/advanced/event-bus" },
       { text: "类型参考", link: "/reference/" },
       { text: "插件市场", link: "/guide/market" },
+      { text: "资源包", link: "/guide/resource-packs" },
       { text: "关于", link: "/about" },
     ],
     sidebar: {
@@ -269,6 +270,7 @@ export default defineConfig({
             { text: "适配器", link: "/guide/adapters" },
             { text: "配置文件", link: "/guide/configuration" },
             { text: "插件市场", link: "/guide/market" },
+            { text: "资源包", link: "/guide/resource-packs" },
             { text: "WebUI", link: "/guide/webui" },
             { text: "部署方式", link: "/guide/deployment" },
             { text: "Docker 部署", link: "/guide/docker" },

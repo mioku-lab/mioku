@@ -10,7 +10,7 @@ import { isPseudoHumanEnabled } from "../humanize";
 import type { SkillSessionManager } from "../manage/skill-session";
 import { buildStructuredUserMessages } from "../manage/group-structured-history";
 import { mainModelSupportsVision } from "../utils/model";
-import { contentText } from "./model-content";
+import { contentText, type ChatCompletionMessageParam } from "./model-content";
 import { isRecord } from "../utils/record";
 import { createTools } from "./tools";
 import {
@@ -99,50 +99,50 @@ export async function runChat(
     config,
     aiService,
     triggerSkillRole: toolCtx.triggerSkillRole,
-    emojiAgent: humanize.emojiAgent,
   });
   const structured =
     toolCtx.groupId && turn.structuredHistory?.currentUserInputs.length
       ? turn.structuredHistory
       : undefined;
+  const currentMessageIds = new Set<string>();
+  if (structured) {
+    for (const input of structured.currentUserInputs) {
+      const id = String(input.messageId ?? "").trim();
+      if (id) currentMessageIds.add(id);
+    }
+  }
   const cachedHistory = structured
-    ? structured.manager.getMessages(sessionId, structured.ttlMs)
+    ? structured.manager
+        .getMessages(sessionId, structured.ttlMs)
+        .filter((message) => {
+          const id = structuredUserMessageId(message);
+          return !id || !currentMessageIds.has(id);
+        })
     : [];
   const currentUserMessages = structured
     ? buildStructuredUserMessages(structured.currentUserInputs)
     : [];
 
-  const excludeHistoryMessageIds = new Set<string>();
-  if (structured) {
-    for (const input of structured.currentUserInputs) {
-      const id = String(input.messageId ?? "").trim();
-      if (id) excludeHistoryMessageIds.add(id);
-    }
-  }
-  let excludeHistoryAfter: number | undefined;
+  const excludeHistoryMessageIds = new Set(currentMessageIds);
+  let excludeOwnHistoryAfter: number | undefined;
+  const includeStructuredTime = (timestamp: number) => {
+    if (!Number.isFinite(timestamp)) return;
+    excludeOwnHistoryAfter =
+      excludeOwnHistoryAfter === undefined
+        ? timestamp
+        : Math.min(excludeOwnHistoryAfter, timestamp);
+  };
   for (const message of cachedHistory) {
     if (message.role !== "user") continue;
-    const text =
-      typeof message.content === "string"
-        ? message.content
-        : contentText(message.content);
-    const match = text.match(
-      /^Time:\s*(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/m,
-    );
-    if (!match) continue;
-    const timestamp = new Date(
-      Number(match[1]),
-      Number(match[2]) - 1,
-      Number(match[3]),
-      Number(match[4]),
-      Number(match[5]),
-      Number(match[6]),
-    ).getTime();
-    if (!Number.isFinite(timestamp)) continue;
-    excludeHistoryAfter =
-      excludeHistoryAfter === undefined
-        ? timestamp
-        : Math.min(excludeHistoryAfter, timestamp);
+    const id = structuredUserMessageId(message);
+    if (id) excludeHistoryMessageIds.add(id);
+    const timestamp = structuredUserMessageTime(message);
+    if (timestamp !== undefined) includeStructuredTime(timestamp);
+  }
+  if (structured) {
+    for (const input of structured.currentUserInputs) {
+      includeStructuredTime(input.timestamp);
+    }
   }
   const targetContentIncluded = Boolean(structured);
 
@@ -153,7 +153,7 @@ export async function runChat(
     targetMessage,
     targetContentIncluded,
     excludeHistoryMessageIds,
-    excludeHistoryAfter,
+    excludeOwnHistoryAfter,
     currentEmotion: pseudoHuman
       ? undefined
       : humanize.emotionAgent.getCurrent(sessionId).current,
@@ -165,7 +165,7 @@ export async function runChat(
   );
   if (config.debug) {
     log.info(
-      `[chat-engine] context: cachedHistory=${cachedHistory.length} currentUserMessages=${currentUserMessages.length} excludeAfter=${excludeHistoryAfter ?? "none"}`,
+      `[chat-engine] context: cachedHistory=${cachedHistory.length} currentUserMessages=${currentUserMessages.length} excludeOwnAfter=${excludeOwnHistoryAfter ?? "none"}`,
     );
     log.info("[chat-engine] === Static System Prompt ===");
     log.info(staticPrompt);
@@ -298,7 +298,6 @@ export async function runChat(
     return {
       messages: [],
       toolCalls: allToolCalls,
-      emojiPath: null,
       protocolMessages: response.turnMessages,
     };
   }
@@ -328,19 +327,8 @@ export async function runChat(
     cleanedText = humanize.emotionAgent.cleanEmotionMarkers(cleanedText).trim();
   }
 
-  let emojiPath: string | null = null;
-  let finalText = cleanedText;
-  if (cleanedText.trim()) {
-    const sticker = await humanize.emojiAgent.processStickerResponse(
-      cleanedText,
-      humanizeInput,
-    );
-    finalText = sticker.cleanedText;
-    if (sticker.success && sticker.emojiPath) emojiPath = sticker.emojiPath;
-  }
-
   const finalMessages = mergeQuoteMarkerUnits(
-    splitOutgoingUnits(finalText),
+    splitOutgoingUnits(cleanedText),
   ).filter((unit) => unit.trim() && unit.trim() !== "---");
   let outgoingMessages: string[];
   if (stream && stream.sent.length > 0) {
@@ -373,9 +361,42 @@ export async function runChat(
   return {
     messages: outgoingMessages,
     toolCalls: allToolCalls,
-    emojiPath,
     protocolMessages: response.turnMessages,
   };
+}
+
+function structuredUserMessageId(
+  message: ChatCompletionMessageParam,
+): string {
+  const match = structuredUserText(message).match(
+    /^Message ID:\s*([^\s]+)$/m,
+  );
+  return match?.[1]?.trim() ?? "";
+}
+
+function structuredUserMessageTime(
+  message: ChatCompletionMessageParam,
+): number | undefined {
+  const match = structuredUserText(message).match(
+    /^Time:\s*(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/m,
+  );
+  if (!match) return undefined;
+  const timestamp = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+    Number(match[6]),
+  ).getTime();
+  return Number.isFinite(timestamp) ? timestamp : undefined;
+}
+
+function structuredUserText(message: ChatCompletionMessageParam): string {
+  if (message.role !== "user") return "";
+  return typeof message.content === "string"
+    ? message.content
+    : contentText(message.content);
 }
 
 function shouldEndSession(toolCalls: ToolCallRecord[]): boolean {

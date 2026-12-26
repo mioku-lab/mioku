@@ -1,21 +1,19 @@
-import { existsSync, readdirSync } from "fs";
-import * as fs from "fs/promises";
 import * as path from "path";
-import { getPluginDataDir, type AIInstance } from "mioku";
-import { logger } from "mioku";
+import {
+  getPluginDataDir,
+  logger as globalLogger,
+  type AIInstance,
+  type Logger,
+} from "mioku";
 import type { ChatConfig, ChatMessage, TargetMessage } from "../types";
-import { extractGroupIdFromSession } from "../utils/group-config";
 import { extractJsonObject } from "../utils/json";
 import { WORKING_MAX_TOKENS } from "../utils/model";
 import { readField } from "../utils/record";
-import type { ChatConfigProvider } from "./index";
+import { StickerLibrary } from "../sticker/library";
 
 export interface EmojiPickResult {
   success: boolean;
   emojiPath?: string;
-  emojiDescription?: string;
-  cleanedText: string;
-  error?: string;
 }
 
 export interface EmojiSelectionContext {
@@ -25,188 +23,69 @@ export interface EmojiSelectionContext {
   targetMessage: TargetMessage;
 }
 
-interface EmojiCandidate {
-  id: string;
-  path: string;
-  character: string;
-  label: string;
-  relativePath: string;
-}
-
-const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp"]);
-const STICKER_INTENT_LINE = /^\s*\[\]\s*$/;
-
 export class EmojiAgent {
-  private readonly memeBaseDir = path.join(getPluginDataDir("chat"), "meme");
+  private readonly library: StickerLibrary;
+  private readonly logger: Logger;
 
   constructor(
     private readonly ai: AIInstance,
-    private readonly getConfig: ChatConfigProvider,
-  ) {}
-
-  getAvailableCharacters(): string[] {
-    if (!existsSync(this.memeBaseDir)) return [];
-    return readdirSync(this.memeBaseDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort((a, b) => a.localeCompare(b));
+    library?: StickerLibrary,
+    logger?: Logger,
+  ) {
+    this.logger = logger ?? globalLogger;
+    this.library =
+      library ??
+      new StickerLibrary({
+        root: path.join(getPluginDataDir("chat"), "meme"),
+        logger: this.logger,
+      });
   }
 
-  hasAvailableEmojis(configuredCharacters: string[] = []): boolean {
-    return this.getVisibleCharacters(configuredCharacters).some((character) =>
-      this.directoryContainsImage(path.join(this.memeBaseDir, character)),
-    );
+  async init(): Promise<void> {
+    await this.library.init();
   }
 
-  hasStickerIntent(text: string): boolean {
-    return String(text || "")
-      .split(/\r?\n/)
-      .some((line) => STICKER_INTENT_LINE.test(line));
-  }
-
-  async processStickerResponse(
-    aiResponseText: string,
+  async selectForPassiveReply(
+    replyText: string,
     context: EmojiSelectionContext,
-  ): Promise<EmojiPickResult> {
-    const cleanedText = this.cleanStickerIntent(aiResponseText);
-    if (!this.hasStickerIntent(aiResponseText)) {
-      return { success: false, cleanedText, error: "No sticker intent found" };
+    cfg: ChatConfig,
+  ): Promise<EmojiPickResult | null> {
+    if (!cfg.emoji?.enabled || !cfg.emoji.autoSend?.enabled) return null;
+
+    const filter = {
+      characters: cfg.emoji.characters || [],
+      stickers: cfg.emoji.stickers || [],
+      folders: cfg.emoji.folders || [],
+    };
+    if (!this.library.hasAny(filter)) return null;
+
+    let query = replyText;
+    if (cfg.emoji.autoSend.modelAnalysis) {
+      const analysis = await this.analyzeQuery(replyText, context, cfg);
+      if (analysis) {
+        query = [analysis.query, ...analysis.emotions]
+          .filter(Boolean)
+          .join(" ");
+      }
     }
 
-    const cfg = this.getConfig(extractGroupIdFromSession(context.sessionId));
-    if (!cfg.emoji?.enabled) {
-      return { success: false, cleanedText, error: "Emoji disabled" };
-    }
+    const results = await this.library.search(query, { ...filter, limit: 10 });
+    if (results.length === 0) return null;
 
-    const characters = this.getVisibleCharacters(cfg.emoji.characters || []);
-    const candidates = this.filterSelectedStickers(
-      await this.collectCandidates(characters),
-      cfg.emoji.stickers || [],
-    );
-    if (candidates.length === 0) {
-      return { success: false, cleanedText, error: "No stickers available" };
-    }
-
-    const selected =
-      candidates.length === 1
-        ? candidates[0]
-        : await this.selectByAI(candidates, context, cleanedText, cfg);
-    if (!selected) {
-      return { success: false, cleanedText, error: "Sticker selection failed" };
-    }
-
+    const selected = results[0].entry;
     return {
       success: true,
       emojiPath: selected.path,
-      emojiDescription: selected.label,
-      cleanedText,
     };
   }
 
-  private getVisibleCharacters(configuredCharacters: string[]): string[] {
-    const available = this.getAvailableCharacters();
-    if (configuredCharacters.length === 0) return available;
-
-    const configured = new Set(
-      configuredCharacters.map((character) => character.trim().toLowerCase()),
-    );
-    return available.filter((character) =>
-      configured.has(character.toLowerCase()),
-    );
-  }
-
-  private directoryContainsImage(dir: string): boolean {
-    if (!existsSync(dir)) return false;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const entryPath = path.join(dir, entry.name);
-      if (
-        entry.isFile() &&
-        IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())
-      ) {
-        return true;
-      }
-      if (entry.isDirectory() && this.directoryContainsImage(entryPath))
-        return true;
-    }
-    return false;
-  }
-
-  private async collectCandidates(
-    characters: string[],
-  ): Promise<EmojiCandidate[]> {
-    const candidates: EmojiCandidate[] = [];
-    for (const character of characters) {
-      const characterDir = path.join(this.memeBaseDir, character);
-      const files = await this.collectImageFiles(characterDir);
-      for (const file of files) {
-        const relativePath = path.relative(characterDir, file);
-        const fileName = path.basename(file, path.extname(file));
-        candidates.push({
-          id: this.normalizeStickerId(path.join(character, relativePath)),
-          path: file,
-          character,
-          label: fileName.replace(/[_-]+/g, " ").trim(),
-          relativePath,
-        });
-      }
-    }
-    return candidates.sort((a, b) =>
-      `${a.character}/${a.relativePath}`.localeCompare(
-        `${b.character}/${b.relativePath}`,
-      ),
-    );
-  }
-
-  private async collectImageFiles(dir: string): Promise<string[]> {
-    if (!existsSync(dir)) return [];
-    const files: string[] = [];
-    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-      const entryPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        files.push(...(await this.collectImageFiles(entryPath)));
-      } else if (
-        entry.isFile() &&
-        IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())
-      ) {
-        files.push(entryPath);
-      }
-    }
-    return files;
-  }
-
-  private filterSelectedStickers(
-    candidates: EmojiCandidate[],
-    selectedStickers: string[],
-  ): EmojiCandidate[] {
-    if (selectedStickers.length === 0) return candidates;
-    const selected = new Set(
-      selectedStickers.map((sticker) => this.normalizeStickerId(sticker)),
-    );
-    return candidates.filter((candidate) => selected.has(candidate.id));
-  }
-
-  private normalizeStickerId(value: string): string {
-    return String(value || "")
-      .replace(/\\/g, "/")
-      .replace(/^\/+/, "")
-      .replace(/^(?:data\/chat\/)?meme\//i, "");
-  }
-
-  private async selectByAI(
-    candidates: EmojiCandidate[],
+  private async analyzeQuery(
+    replyText: string,
     context: EmojiSelectionContext,
-    assistantReply: string,
     cfg: ChatConfig,
-  ): Promise<EmojiCandidate | null> {
-    const persona = String(cfg.persona || "").trim();
-    const candidateList = candidates
-      .map(
-        (candidate, index) =>
-          `${index + 1}. [${candidate.character}] ${candidate.label}`,
-      )
-      .join("\n");
+  ): Promise<{ query: string; emotions: string[] } | null> {
     const history = context.chatHistory
-      .slice(-20)
+      .slice(-10)
       .map((message) => {
         const speaker =
           message.role === "assistant"
@@ -215,32 +94,19 @@ export class EmojiAgent {
         return `${speaker}: ${message.content}`;
       })
       .join("\n");
-
-    const systemPrompt = `You are the sticker selection sub-agent for ${context.botNickname}.
-${persona ? `Identity and persona of ${context.botNickname}:\n${persona}\n` : ""}
-The main chat agent has decided to send one sticker in this turn. Select the single sticker label that best expresses what ${context.botNickname} intends to communicate.
-
-Rules:
-- Use only the conversation context, the current draft reply, and the sticker labels below.
-- Sticker labels are text descriptions derived from local filenames. You cannot see the images, so do not invent visual details beyond a label.
-- The available stickers are already filtered by the configured character list.
-- Return exactly one valid 1-based index as JSON.
-
-Available sticker labels:
-${candidateList}
-
-Response format:
-{"selectedIndex":1,"reason":"brief reason"}`;
+    const systemPrompt = `You extract search keywords for a local sticker library.
+Read the bot's draft reply and the recent conversation. Describe the emotion, attitude, or social scene the reply expresses with 1-4 short Chinese keywords and up to 3 emotion labels.
+Return only JSON: {"query":"关键词 关键词","emotions":["emotion"]}`;
     const userPrompt = `Recent conversation:
 ${history || "(no earlier messages)"}
 
 Current message from ${context.targetMessage.userName}:
 ${context.targetMessage.content}
 
-Current draft reply from ${context.botNickname}:
-${assistantReply || "(sticker only)"}
+Draft reply from ${context.botNickname}:
+${replyText}
 
-Choose the most contextually appropriate sticker label for ${context.botNickname} to send now.`;
+Return the search keywords and emotion labels.`;
 
     try {
       const response = await this.ai.complete({
@@ -252,34 +118,20 @@ Choose the most contextually appropriate sticker label for ${context.botNickname
         max_tokens: WORKING_MAX_TOKENS,
       });
       const result = extractJsonObject(response.content || "");
-      const selectedIndex = readField(result, "selectedIndex");
-      if (
-        typeof selectedIndex !== "number" ||
-        !Number.isInteger(selectedIndex) ||
-        selectedIndex < 1 ||
-        selectedIndex > candidates.length
-      ) {
-        logger.warn("[emoji-agent] Invalid sticker selection response");
-        return null;
-      }
-
-      const selected = candidates[selectedIndex - 1];
-      logger.info(
-        `[emoji-agent] Selected [${selected.character}] ${selected.label}: ${String(readField(result, "reason") || "")}`,
-      );
-      return selected;
+      const query = readField(result, "query");
+      const rawEmotions = readField(result, "emotions");
+      if (typeof query !== "string" || !query.trim()) return null;
+      const emotions = Array.isArray(rawEmotions)
+        ? rawEmotions
+            .filter((item): item is string => typeof item === "string")
+            .map((item) => item.trim())
+            .filter(Boolean)
+            .slice(0, 3)
+        : [];
+      return { query: query.trim(), emotions };
     } catch (err) {
-      logger.warn(`[emoji-agent] Sticker selection failed: ${err}`);
+      this.logger.warn(`[emoji-agent] Query analysis failed: ${err}`);
       return null;
     }
-  }
-
-  private cleanStickerIntent(text: string): string {
-    return String(text || "")
-      .split(/\r?\n/)
-      .filter((line) => !STICKER_INTENT_LINE.test(line))
-      .join("\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
   }
 }

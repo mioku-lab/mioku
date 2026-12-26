@@ -16,6 +16,10 @@ import type {
 
 export type BotRole = "owner" | "admin" | "member";
 
+export type MatchMessageCommands = (
+  text: string,
+) => Array<{ plugin: string; command: string }>;
+
 export type ConstraintStrength = "low" | "medium" | "high";
 
 /** 回复场景，决定提示词里的回复指引 */
@@ -91,7 +95,7 @@ export interface PseudoHumanConfig {
 /**
  * 错别字模拟配置
  *
- * 按概率在发出前改动一条回复里的一个字，不交给模型决定。
+ * 按概率在发出前把一个字换成音近的错字，不交给模型决定。
  */
 export interface TypoConfig {
   enabled: boolean;
@@ -134,12 +138,28 @@ export interface TopicConfig {
 }
 
 /**
+ * 回复后自动补表情的配置
+ */
+export interface EmojiAutoSendConfig {
+  enabled: boolean;
+  probability: number;
+  cooldownMs: number;
+  delayMs: number;
+  minChars: number;
+  intentGate: boolean;
+  modelAnalysis: boolean;
+}
+
+/**
  * 表情包系统配置
  */
 export interface EmojiConfig {
   enabled: boolean;
   characters: string[];
   stickers: string[];
+  /** 按文件夹/资源包勾选；为空表示全部启用 */
+  folders: string[];
+  autoSend: EmojiAutoSendConfig;
 }
 
 /**
@@ -203,7 +223,7 @@ export interface SearxngConfig {
   defaultLimit: number;
   // 最大上限
   maxLimit: number;
-  // 允许的最大搜索次数
+  // 每轮回复内 web_search/web_read_page 的合计调用上限，下一轮重置
   maxSearchCount: number;
 }
 
@@ -423,6 +443,8 @@ export interface ToolContext {
   sentMessageIds?: Map<number, string>;
   /** 附到本轮主模型请求的图片 */
   pendingImageUrls?: string[];
+  /** 本轮已经通过工具发过图片/表情 */
+  mediaSent?: boolean;
   /** 群聊记忆；群聊轮次才有 */
   memory?: MemoryEngine;
 }
@@ -433,7 +455,6 @@ export interface ToolContext {
 export interface ChatResult {
   messages: string[];
   toolCalls: ToolCallRecord[];
-  emojiPath: string | null;
   protocolMessages: unknown[];
 }
 

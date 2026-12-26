@@ -19,6 +19,8 @@ import type { GroupEventPerception } from "./manage/group-events";
 import type { QueueProcessor } from "./manage/queue-processor";
 import type { SessionTurnScheduler } from "./manage/session-turn-scheduler";
 import type { MemoryEngine } from "./memory";
+import type { StickerAutoSendManager } from "./sticker/auto-send";
+import type { MatchMessageCommands } from "./types";
 
 export type RunRateLimitGuard = RateLimitGuard["run"];
 
@@ -37,6 +39,7 @@ export interface ChatPluginContext {
   audioService?: AudioServiceApi;
   /** 群聊记忆；未安装向量服务时仍可用轮廓与原文检索 */
   memory?: MemoryEngine;
+  stickerAutoSend: StickerAutoSendManager;
 
   sessionManager: SessionManager;
   skillManager: SkillSessionManager;
@@ -57,9 +60,7 @@ export interface ChatRuntimeState {
 
 export interface ChatHandlerState {
   getConfig: (groupId?: string) => Promise<ChatConfig>;
-  matchMessageCommands?: (
-    text: string,
-  ) => Array<{ plugin: string; command: string }>;
+  matchMessageCommands?: MatchMessageCommands;
   runtimeState: ChatRuntimeState;
   pokeCooldowns: Map<string, number>;
 }

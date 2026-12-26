@@ -80,9 +80,15 @@
     "netease": {
       "npm": "mioku-service-netease"
     },
+    "packet": {
+      "npm": "mioku-service-packet"
+    },
     "screenshot": {
       "npm": "mioku-service-screenshot",
       "builtin": true
+    },
+    "vector": {
+      "npm": "mioku-service-vector"
     },
     "webui": {
       "npm": "mioku-service-webui"

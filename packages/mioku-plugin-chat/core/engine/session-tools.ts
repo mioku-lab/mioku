@@ -21,9 +21,11 @@ export interface SkillRuntimeContext {
   session_id: string;
   trigger_role: SkillPermissionRole;
   isMultimodal: boolean;
+  markMediaSent: () => void;
+  hasMediaSent: () => boolean;
 }
 
-/** 单轮对话里联网工具的调用次数上限 */
+/** 每轮回复内联网工具的合计调用上限，下一轮重置 */
 export interface WebToolBudget {
   readonly max: number;
   tryUse(): boolean;
@@ -104,12 +106,16 @@ function createSkillRuntimeContext(toolCtx: ToolContext): SkillRuntimeContext {
     session_id: toolCtx.sessionId,
     trigger_role: toolCtx.triggerSkillRole,
     isMultimodal: Boolean(toolCtx.config.isMultimodal),
+    markMediaSent: () => {
+      toolCtx.mediaSent = true;
+    },
+    hasMediaSent: () => Boolean(toolCtx.mediaSent),
   };
 }
 
 function webBudgetExceeded(max: number) {
   return {
     success: false,
-    error: `Web search/read-page limit (${max}) reached for this conversation. Answer based on existing information instead of calling web tools again.`,
+    error: `Web search/read-page limit (${max}) reached for this turn. Do not call web tools again until the next turn — the limit resets then. Answer based on the information you already have.`,
   };
 }

@@ -9,6 +9,7 @@ import {
 import { isQuotingBot } from "../utils/quote";
 import { toOptionalId } from "../utils/record";
 import { eventUserId, senderName } from "../utils/sender";
+import { segImageHash } from "../utils/segment";
 import {
   createMediaProcessingOptions,
   getCardData,
@@ -23,10 +24,6 @@ import {
   summarizeHistoryForward,
   summarizeHistoryVideo,
 } from "../core/media/history-media";
-import {
-  buildStructuredUserMessages,
-  structuredInputOf,
-} from "../manage/group-structured-history";
 import { processChat } from "../core/turn/live-message";
 import { decideReplyGate, REPLY_GATE_HISTORY_COUNT } from "../core/reply-gate";
 
@@ -44,13 +41,19 @@ export function createMessageHandler(
   return async (e: MessageEvent) => {
     const isGroup = e.message_type === "group";
     const groupId = isGroup ? toOptionalId(e.group_id) : undefined;
+    const userId = eventUserId(e);
+    if (userId && userId !== String(e.self_id ?? "").trim()) {
+      pluginCtx.stickerAutoSend.cancel(
+        groupId ? `group:${groupId}` : `personal:${userId}`,
+      );
+    }
+
     const cfg = await getConfig(groupId);
     if (!isGroup && cfg.ignorePrivateChat) return;
     if (!cfg.model && !cfg.apiKey) return;
     if (!e?.message || !Array.isArray(e.message)) return;
 
     const text = ctx.text(e) || "";
-    const userId = eventUserId(e);
 
     if (!userId || userId === String(e.self_id ?? "").trim()) return;
     if (matchMessageCommands && matchMessageCommands(text).length > 0) return;
@@ -67,7 +70,9 @@ export function createMessageHandler(
     const replyBot = ctx.pickReplyBot(e);
     const actorSelfId = String(replyBot?.bot_id ?? e.self_id ?? "").trim();
 
-    const quotedBot = groupId ? await isQuotingBot(e, ctx) : null;
+    const quotedBot = groupId
+      ? await isQuotingBot(e, ctx, actorSelfId)
+      : null;
     const weakTrigger = Boolean(nicknameHit) || Boolean(quotedBot);
     const directedAtBot = atBot || weakTrigger;
 
@@ -205,6 +210,7 @@ async function analyzeMessageMedia(
         const imageUrl = getSegmentUrl(seg);
         if (!imageUrl) continue;
         processImage(visionAI, imageUrl, cfg.multimodalWorkingModel, db, {
+          hash: segImageHash(seg),
           runAIRequest: runAIRequest("image-analysis"),
         }).catch((err) => ctx.logger.error(`[image-analyzer] Failed: ${err}`));
       } else if (seg.type === "video") {
@@ -241,7 +247,7 @@ async function analyzeMessageMedia(
   }
 }
 
-/** 所有群消息都入库，供话题、风格样本与结构化历史使用 */
+/** 所有群消息都入库，供话题、风格样本与记忆使用 */
 function recordForLearning(
   pluginCtx: ChatPluginContext,
   e: MessageEvent,
@@ -273,11 +279,6 @@ function recordForLearning(
       timestamp: msg.timestamp,
     });
     await humanize.topicTracker.onMessage(sessionId);
-    pluginCtx.groupStructuredHistory.append(
-      sessionId,
-      buildStructuredUserMessages([structuredInputOf(msg)]),
-      pluginCtx.configProvider(groupId).groupStructuredHistoryTtlMs,
-    );
   };
   record().catch((err) =>
     ctx.logger.error(`[learning] always-on record failed: ${err}`),

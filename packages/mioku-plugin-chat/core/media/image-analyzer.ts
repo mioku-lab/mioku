@@ -19,10 +19,79 @@ export interface ImageAnalysisResult {
 }
 
 export interface ImageAnalysisOptions {
+  /** 平台自带的图片 md5；有值时不再下载算哈希 */
+  hash?: string;
   runAIRequest?<T>(request: () => Promise<T>): Promise<T | null>;
 }
 
-export async function calculateImageHash(url: string): Promise<string | null> {
+const inFlightImages = new Map<string, Promise<ImageRecord | null>>();
+
+const IMAGE_HASH_TTL_MS = 10 * 60_000;
+const IMAGE_HASH_FAILURE_TTL_MS = 5 * 60_000;
+const IMAGE_HASH_CACHE_MAX = 512;
+
+interface ImageHashCacheEntry {
+  hash: string | null;
+  expiresAt: number;
+}
+
+const imageHashCache = new Map<string, ImageHashCacheEntry>();
+const imageHashRequests = new Map<string, Promise<string | null>>();
+
+function readImageHashCache(url: string): ImageHashCacheEntry | undefined {
+  const entry = imageHashCache.get(url);
+  if (!entry) return undefined;
+  if (entry.expiresAt <= Date.now()) {
+    imageHashCache.delete(url);
+    return undefined;
+  }
+  return entry;
+}
+
+function rememberImageHash(url: string, hash: string | null): void {
+  imageHashCache.delete(url);
+  imageHashCache.set(url, {
+    hash,
+    expiresAt:
+      Date.now() + (hash ? IMAGE_HASH_TTL_MS : IMAGE_HASH_FAILURE_TTL_MS),
+  });
+  while (imageHashCache.size > IMAGE_HASH_CACHE_MAX) {
+    const oldest = imageHashCache.keys().next().value;
+    if (oldest === undefined) break;
+    imageHashCache.delete(oldest);
+  }
+}
+
+/** 已知哈希、明确失败(null)或尚未尝试(undefined) */
+export function peekImageHash(url: string): string | null | undefined {
+  return readImageHashCache(url)?.hash;
+}
+
+export function clearImageHashCache(): void {
+  imageHashCache.clear();
+  imageHashRequests.clear();
+}
+
+export function calculateImageHash(url: string): Promise<string | null> {
+  const cached = readImageHashCache(url);
+  if (cached) return Promise.resolve(cached.hash);
+
+  const pending = imageHashRequests.get(url);
+  if (pending) return pending;
+
+  const task = downloadImageHash(url)
+    .then((hash) => {
+      rememberImageHash(url, hash);
+      return hash;
+    })
+    .finally(() => {
+      if (imageHashRequests.get(url) === task) imageHashRequests.delete(url);
+    });
+  imageHashRequests.set(url, task);
+  return task;
+}
+
+async function downloadImageHash(url: string): Promise<string | null> {
   try {
     const response = await fetch(url, {
       headers: QQ_IMAGE_FETCH_HEADERS,
@@ -127,7 +196,27 @@ Response format (JSON):
   }
 }
 
-export async function processImage(
+export function processImage(
+  ai: AIInstance,
+  imageUrl: string,
+  model: string,
+  db: ChatDatabase,
+  options?: ImageAnalysisOptions,
+): Promise<ImageRecord | null> {
+  const pending = inFlightImages.get(imageUrl);
+  if (pending) return pending;
+  const task = processImageInner(ai, imageUrl, model, db, options).finally(
+    () => {
+      if (inFlightImages.get(imageUrl) === task) {
+        inFlightImages.delete(imageUrl);
+      }
+    },
+  );
+  inFlightImages.set(imageUrl, task);
+  return task;
+}
+
+async function processImageInner(
   ai: AIInstance,
   imageUrl: string,
   model: string,
@@ -135,7 +224,15 @@ export async function processImage(
   options?: ImageAnalysisOptions,
 ): Promise<ImageRecord | null> {
   try {
-    const hash = await calculateImageHash(imageUrl);
+    const cached = db.getImageByUrl(imageUrl);
+    if (cached) {
+      logger.info(`[image-analyzer] image: ${cached.description}`);
+      return asImageRecord(cached, imageUrl);
+    }
+
+    const providedHash = options?.hash?.trim().toLowerCase();
+    const hash = providedHash || (await calculateImageHash(imageUrl));
+    if (providedHash) rememberImageHash(imageUrl, providedHash);
     if (!hash) {
       logger.warn(
         `[image-analyzer] Skipping analysis, image content unavailable: ${imageUrl}`,

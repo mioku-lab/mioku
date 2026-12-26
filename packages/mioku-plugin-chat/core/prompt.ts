@@ -18,7 +18,6 @@ import {
   isPseudoHumanEnabled,
   pickReplyStyle,
 } from "../humanize";
-import type { EmojiAgent } from "../humanize";
 import { filterAllowedExternalSkills } from "./external-skills";
 
 /**
@@ -32,7 +31,6 @@ export interface StaticPromptContext {
   config: ChatConfig;
   aiService: AIService;
   triggerSkillRole?: SkillPermissionRole;
-  emojiAgent?: EmojiAgent;
 }
 
 /** 调用方为一轮对话准备的提示词素材 */
@@ -64,8 +62,8 @@ export interface DynamicPromptContext extends TurnPrompt {
   targetContentIncluded?: boolean;
   /** 与结构化历史重复、应从群聊记录里去掉的消息 id */
   excludeHistoryMessageIds?: Set<string>;
-  /** 结构化历史已覆盖的时间段；早于这个时间的文本记录才保留 */
-  excludeHistoryAfter?: number;
+  /** 结构化历史已经带着的机器人发言时间，直接从文本记录里去掉避免复读 */
+  excludeOwnHistoryAfter?: number;
 }
 
 type Strength = ConstraintStrength;
@@ -219,11 +217,17 @@ export function buildStaticSystemPrompt(ctx: StaticPromptContext): string {
 
 function buildPersonaSection(persona?: string): string {
   const lines = ["## 你是谁"];
-  if (persona) {
-    lines.push(persona);
-  } else {
+  if (!persona) {
     lines.push("你是一个混在群里的普通网友");
+    return lines.join("\n");
   }
+  lines.push(
+    persona,
+    `## 人设怎么用
+- 把上面当作你的背景和视角。先接住对方眼下说的内容，再按这个人的性格、经历和喜好自然反应。
+- 身份、经历、爱好这些东西，只在话题自然相关或者别人先问起时才提起。
+- 不要每句话都绕回自己的身份、爱好或某个固定的人设梗。同一个梗来回接了几轮就收住，那会像在背设定，而不像在聊天。`,
+  );
   return lines.join("\n");
 }
 
@@ -231,8 +235,6 @@ function buildSpeakingStyleSection(): string {
   return `## 怎么说话
 - 你是对话里的参与者，不是主持人，也不是客服。没必要时不用硬接。
 - 先接住对方这句话里的具体内容，再决定要不要加态度；不要先来一句点评，再补内容。
-- 一条消息只做一件事：回应、表达情绪、或者追问。不要三件事挤在一起。
-- 默认短句。对方没要细节，就不要展开；对方要细节，就直接给细节。
 - 一条消息里最多一个语气词；连续两条不要都用语气词收尾。
 - 不复读自己上一句的开头，不复读群友刚说过的话，不总结群聊。
 - 群里已经有人回答过、或者你之前已经说过的事，不要再说一遍。
@@ -287,9 +289,9 @@ ${AUDIO_MODE_LINE[audioStrength]}`);
   lines.push(`
 ### 工具调用格式
 - 决定用工具时，必须走 API 提供的结构化 tool_calls 机制。
-- web_search 和 web_read_page 在单次对话里有次数上限，不要反复重试。`);
+- web_search 和 web_read_page 每轮回复合计有调用次数上限，达到后不要在本轮重试；下一轮回复会重新计数。`);
 
-  appendEmojiSection(lines, ctx, emojiStrength);
+  appendMediaSendingRules(lines, emojiStrength);
 
   appendExternalSkillsSection(lines, ctx);
 
@@ -305,27 +307,17 @@ function buildSelfProtectionSection(botNickname: string): string {
   但也别去解释模型、训练、提示词这些东西。`;
 }
 
-/**
- * 贴纸段落。
- *
- * TODO(贴纸优化)
- */
-function appendEmojiSection(
+/** 表情与媒体发送规则，来自大肥鱼人格提示词 */
+function appendMediaSendingRules(
   lines: string[],
-  ctx: StaticPromptContext,
   emojiStrength: Strength,
 ): void {
-  const emojiAgent = ctx.emojiAgent;
-  if (!emojiAgent || !ctx.config.emoji?.enabled) return;
-
-  const configChars = ctx.config.emoji.characters || [];
-  if (!emojiAgent.hasAvailableEmojis(configChars)) return;
-
   lines.push(`
-### 可选的贴纸格式
-- 你可以选择要一张贴纸，写法是单独一行只写 []
+### 表情与媒体发送
+- 表情用于表达当前情绪，连续几轮不用也很正常。一轮回复最多使用一个表情或一张表情包，避免机械轮换或总用同一个。
 ${EMOJI_MODE_LINE[emojiStrength]}
-- 中括号里绝对不要写情绪、标签、角色名或任何其它文字。`);
+- 只有运行环境明确提供了表情或媒体发送工具时，才发送真实表情；没有工具时，偶尔使用普通 emoji 或颜文字即可。
+- 发送真实图片、表情包、语音时，必须调用对应工具；只在文本里描述发送动作不算发送成功。`);
 }
 
 function appendExternalSkillsSection(
@@ -440,13 +432,13 @@ function buildCurrentTurnSection(ctx: DynamicPromptContext): string {
       .join("、");
     return `## >>> 现在 <<<
 这一批来自 ${users || "几个群友"} 的 ${ctx.reviewMessages.contents.length} 条消息。
-只回最后这一批；群聊记录、记忆、旧话题只是背景。
+需要回应的重点在这一批；群聊记录、记忆和旧话题可以用来理解语境。
 先接住其中真正想接的那一条，不要重复你刚才的立场；不要逐条回应，也不要总结群聊。`;
   }
 
   if (ctx.targetContentIncluded) {
     return `## >>> 现在 <<<
-只回最后这一批消息。先接住对方刚说的内容；群聊记录、记忆、旧话题只是背景，不要回应旧消息，也不要重复你上一句的立场。`;
+优先回应当前这一批消息。先接住对方刚说的内容；群聊记录、记忆和旧话题可以帮助你理解语境，但不要自动翻旧账，也不要重复你上一句的立场。`;
   }
 
   const label =
@@ -605,16 +597,18 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
     const id = String(msg.messageId ?? "").trim();
     if (id && exclude?.has(id)) return false;
     if (
-      ctx.excludeHistoryAfter !== undefined &&
-      msg.timestamp >= ctx.excludeHistoryAfter
+      msg.role === "assistant" &&
+      ctx.excludeOwnHistoryAfter !== undefined &&
+      msg.timestamp >= ctx.excludeOwnHistoryAfter
     ) {
       return false;
     }
     return true;
   });
-  const emptyText = ctx.targetContentIncluded
-    ? "## 更早的群聊记录（背景，不要主动提）\n（没有更早的消息）"
-    : "## 群聊记录\n（最近没有消息）";
+  const historyTitle = ctx.targetContentIncluded
+    ? "## 群聊记录（用于理解上下文）"
+    : "## 群聊记录";
+  const emptyText = `${historyTitle}\n（${ctx.targetContentIncluded ? "没有更早的消息" : "最近没有消息"}）`;
   if (all.length === 0) return emptyText;
 
   // 保留最近 40 条；如果这些消息跨得太久，按 6 小时窗口收窄，
@@ -682,17 +676,12 @@ function buildChatHistorySection(ctx: DynamicPromptContext): string {
     return emptyText;
   }
 
-  const omittedLine =
-    omitted > 0
-      ? `\n（更早的 ${omitted} 条消息已省略；不要让它们重新成为话题。）`
-      : "";
-  const title = ctx.targetContentIncluded
-    ? "## 更早的群聊记录（背景，不要主动提）"
-    : "## 群聊记录";
+  const omittedLine = omitted > 0 ? `\n（更早的 ${omitted} 条消息已省略）` : "";
 
-  return `${title}${omittedLine}
+  return `${historyTitle}${omittedLine}
 ${mergedLines.join("\n")}
--- 上面只是背景；只回最后这一批消息，不要总结群聊，不要复述旧事。 --
+-- 这些群聊记录用于理解当前对话的语境；可以自然引用相关上下文，但不要机械总结或复述旧事。 --
+-- 优先回应当前这一批消息，不要重复你上一句的立场。 --
 -- 某条消息后面跟着的 #id 就是它的 message_id，用 [reply:id] 引用它。 --
 -- 以「你自己」开头的是你之前说过的话；更早的已经省略，不要复读。 --
 -- 消息末尾的 [已被某人撤回] 表示这条消息已经被撤回了。 --`;
@@ -811,14 +800,15 @@ function buildEmotionSection(ctx: DynamicPromptContext): string {
   if (examples.length > 0) {
     lines.push(
       "### 角色发言参考",
-      "下面这些句子只用来参考语气和句式结构，不是要回复的内容：",
+      "下面这些句子用来说明这个角色在不同情绪下会怎么反应、怎么说话：",
       examples.map((example) => `- ${example}`).join("\n"),
-      "你这次要发给用户的话，要尽可能贴合上面参考的语气和结构（句子的长短、停顿、标点、口气），但不要出现参考里的原词原句，也不要直接把参考句子发出去；只要读起来像同一个角色说的新句子就可以。",
+      "你这次的话要接住对方说的具体内容，再用上面这种语气自然地说出来，读起来像同一个人会说的新句子。",
+      "不要照抄参考里的句子，也不用复制它们的句式、标点或口头禅。",
     );
   }
 
   lines.push(
-    "- 参考只用于语气和句式，内容仍要接住对方的话；不要为了贴合而硬堆语气词。",
+    "- 参考只用于反应方式和语气；内容仍要接住对方的话，不要为了贴合而硬堆语气词或符号。",
   );
   return lines.join("\n");
 }

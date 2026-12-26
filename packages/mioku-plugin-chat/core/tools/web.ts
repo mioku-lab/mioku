@@ -10,7 +10,7 @@ export function createWebSearchTool(toolCtx: ToolContext): AITool {
       "Search the web using SearXNG. Use this for current events, external facts, documentation, or anything not in chat history. " +
       "If facts may be outdated or uncertain, prefer calling this tool over guessing. " +
       "If repeated searches still do not produce a useful answer after about 2-3 attempts, stop searching and give a direct reply based on what you already know. " +
-      "This tool can only be called a limited number of times per conversation.",
+      "This tool shares a per-turn call limit with web_read_page; the limit resets on the next turn.",
     parameters: {
       type: "object",
       properties: {
@@ -58,6 +58,7 @@ export function createWebReadPageTool(toolCtx: ToolContext): AITool {
       "Read a webpage by URL, extract its main content, and compress the content into a short, information-dense passage. " +
       "Use this directly when the user already provides a URL, or combine with web_search when you need to discover relevant pages first. " +
       "web_search and web_read_page are independent: use web_search when you need to discover URLs; use web_read_page directly when the user already gave a URL. " +
+      "This tool shares a per-turn call limit with web_search; the limit resets on the next turn. " +
       "Only set render_js=true when the page clearly needs JavaScript rendering, because it costs much more CPU and memory.",
     parameters: {
       type: "object",

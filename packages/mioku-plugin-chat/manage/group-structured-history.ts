@@ -22,7 +22,7 @@ interface GroupStructuredHistoryState {
   messages: ChatCompletionMessageParam[];
 }
 
-const DEFAULT_GROUP_STRUCTURED_HISTORY_TTL_MS = 10 * 60_000;
+const DEFAULT_GROUP_STRUCTURED_HISTORY_TTL_MS = 2 * 60 * 60_000;
 const MAX_GROUP_STRUCTURED_HISTORY_MESSAGES = 80;
 
 function trimStructuredHistory(messages: ChatCompletionMessageParam[]): void {
@@ -170,7 +170,7 @@ export function attachImagesToCurrentUserMessages(
   nextMessages[lastIndex] = {
     role: "user",
     content: [
-      textPart(textContent || "[No text content]"),
+      textPart(textContent || "[本条消息没有文字]"),
       ...pendingImageUrls.map((url) => imagePart(url)),
     ],
   };
@@ -197,7 +197,7 @@ function formatStructuredUserContent(input: StructuredUserInput): string {
   }
 
   lines.push("Content:");
-  lines.push(input.content || "[No text content]");
+  lines.push(input.content || "[本条消息没有文字]");
   return lines.join("\n");
 }
 

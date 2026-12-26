@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import { definePlugin, ensureDataDir, type MiokuContext } from "mioku";
 import type { AIInstance, AIModelRole, AIService } from "mioku";
 import type { AudioServiceApi } from "mioku-service-audio";
@@ -44,6 +45,13 @@ import { registerChatCommands } from "./commands";
 import type { ChatPluginContext, ChatHandlerState } from "./context";
 import { mainModelSupportsVision } from "./utils/model";
 import { readField } from "./utils/record";
+import { clearGroupInfoCaches } from "./utils/group";
+import { clearGroupHistoryCaches } from "./core/history/group-history";
+import { clearHistoryImageLookups } from "./core/history/history-image-tag";
+import { clearImageHashCache } from "./core/media/image-analyzer";
+import { StickerLibrary } from "./sticker/library";
+import { StickerAutoSendManager } from "./sticker/auto-send";
+import { createStickerSkill } from "./skills/sticker";
 
 export { resolveRoleInstances };
 
@@ -184,7 +192,18 @@ export default definePlugin({
       queueManager.getQueueLength(`group:${groupId}`),
     );
 
-    const humanize = new HumanizeEngine(workAI, db, configProvider);
+    const stickerLibrary = new StickerLibrary({
+      root: path.join(ensureDataDir("chat"), "meme"),
+      vectors: getService(ctx, VectorService),
+      logger: ctx.logger,
+    });
+    const humanize = new HumanizeEngine(
+      workAI,
+      db,
+      configProvider,
+      stickerLibrary,
+      ctx.logger,
+    );
     await humanize.init();
 
     const pokeCooldowns = new Map<string, number>();
@@ -212,6 +231,15 @@ export default definePlugin({
       getAIInstance,
       aiService,
     );
+    const matchMessageCommands = coreCommandMatcher();
+    const stickerAutoSend = new StickerAutoSendManager({
+      ctx,
+      logger: ctx.logger,
+      getConfig: configStore.provider,
+      emojiAgent: humanize.emojiAgent,
+      isCommandText: (text) =>
+        (matchMessageCommands?.(text).length ?? 0) > 0,
+    });
 
     const pluginCtx: ChatPluginContext = {
       ctx,
@@ -225,6 +253,7 @@ export default definePlugin({
       humanize,
       audioService,
       memory,
+      stickerAutoSend,
       sessionManager,
       skillManager,
       rateLimiter,
@@ -265,7 +294,7 @@ export default definePlugin({
         isRateLimitBlocked: () => rateLimitGuard.isBlocked(),
         processingSet,
       },
-      matchMessageCommands: coreCommandMatcher(),
+      matchMessageCommands,
       pokeCooldowns,
     };
 
@@ -273,6 +302,13 @@ export default definePlugin({
     setPluginRuntimeState("chat", { memory: memory?.api });
 
     aiService.registerChatRuntime(createChatRuntime(pluginCtx));
+    aiService.registerSkill(
+      createStickerSkill({
+        library: stickerLibrary,
+        getConfig: configStore.provider,
+        logger: ctx.logger,
+      }),
+    );
     registerChatCommands(pluginCtx);
 
     ctx.handle("message", createMessageHandler(pluginCtx, handlerState));
@@ -280,12 +316,15 @@ export default definePlugin({
     ctx.handle("notice.group.poke", createPokeHandler(pluginCtx, handlerState));
 
     ctx.logger.info(
-      `聊天插件加载成功 (main=${roleModels.main || "?"}${mainModelSupportsVision(aiService, roleModels.main) ? "" : " 无视觉，图片交给视觉模型描述"}, work=${roleModels.working || "?"}, vision=${roleModels.vision || "?"}${isMultimodal ? "" : "（不能看图，媒体识别已关闭）"})`,
+      `聊天插件加载成功 (main=${roleModels.main || "?"}${mainModelSupportsVision(aiService, roleModels.main) ? "" : isMultimodal ? " 无视觉，图片交给视觉模型描述" : " 无视觉，且没有可用的视觉模型"}, work=${roleModels.working || "?"}, vision=${roleModels.vision || "?"}${isMultimodal ? "" : "（视觉模型不能看图，后台媒体识别已关闭）"})`,
     );
 
     return () => {
       configStore.dispose();
       aiService.removeChatRuntime();
+      aiService.removeSkill?.("sticker");
+      stickerAutoSend.dispose();
+      stickerLibrary.dispose();
       pluginCtx.groupEvents.dispose();
       pluginCtx.cooldownManager.dispose();
       pluginCtx.queueProcessor.dispose();
@@ -294,6 +333,10 @@ export default definePlugin({
       clearInterval(skillCleanupTimer);
       dbCleanup.stop();
       memory?.dispose();
+      clearGroupHistoryCaches();
+      clearGroupInfoCaches();
+      clearHistoryImageLookups();
+      clearImageHashCache();
       resetPluginRuntimeState("chat");
       rateLimiter.dispose();
       processingSet.clear();

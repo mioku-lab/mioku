@@ -123,6 +123,9 @@ export async function runChatTurn(
   const { groupId, selfId, sessionId, userId } = target;
   const send = req.send !== false;
 
+  const stickerTurnToken = policy.live
+    ? pluginCtx.stickerAutoSend.beginTurn(target.sessionId)
+    : undefined;
   sessionManager.getOrCreate(
     sessionId,
     groupId ? "group" : "personal",
@@ -219,8 +222,26 @@ export async function runChatTurn(
     result,
     toolCtx,
     send,
-    live: policy.live,
   });
+  if (send && policy.live && stickerTurnToken !== undefined) {
+    void pluginCtx.stickerAutoSend
+      .afterReply({
+        target,
+        cfg,
+        event,
+        result,
+        toolCtx,
+        live: policy.live,
+        replyType,
+        botNickname: prompt.botNickname,
+        history,
+        targetMessage,
+        turnToken: stickerTurnToken,
+      })
+      .catch((error) => {
+        pluginCtx.ctx.logger.warn(`[sticker-auto] 自动表情调度失败：${error}`);
+      });
+  }
   return result;
 }
 

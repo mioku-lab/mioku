@@ -20,5 +20,5 @@
     }
   },
   "include": ["packages/**/*.ts", "example/**/*.ts"],
-  "exclude": ["**/node_modules", "**/venv", "**/dist", "**/.venv"]
+  "exclude": ["**/node_modules", "**/venv", "**/dist", "**/.venv", "example/data"]
 }

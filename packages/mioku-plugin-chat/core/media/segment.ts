@@ -1,6 +1,6 @@
-import type { AIInstance, Bot, PlatformId } from "mioku";
+import type { AIInstance, Bot, MessageEvent, PlatformId } from "mioku";
 import type { ChatConfig } from "../../types";
-import { segField, segTop, segUrl } from "../../utils/segment";
+import { segField, segImageHash, segTop, segUrl } from "../../utils/segment";
 import {
   getSegmentSourceCandidates,
   type HistoryMediaProcessingOptions,
@@ -32,6 +32,29 @@ export function createMediaProcessingOptions(
 export function getSegmentUrl(seg: unknown): string | null {
   const url = segUrl(seg)?.trim();
   return url || null;
+}
+
+export interface MessageImage {
+  url: string;
+  hash?: string;
+}
+
+/** 取出消息里的全部图片及平台自带 md5 */
+export function getEventImages(event: MessageEvent): MessageImage[] {
+  const images: MessageImage[] = [];
+  for (const seg of event.message ?? []) {
+    if (seg.type !== "image") continue;
+    const url = getSegmentUrl(seg);
+    if (!url) continue;
+    const hash = segImageHash(seg);
+    images.push(hash ? { url, hash } : { url });
+  }
+  return images;
+}
+
+/** 取出消息里的全部图片地址 */
+export function getEventImageUrls(event: MessageEvent): string[] {
+  return getEventImages(event).map((image) => image.url);
 }
 
 export async function getVideoSourceCandidatesFromMessage(

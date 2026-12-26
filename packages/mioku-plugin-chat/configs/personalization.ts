@@ -39,7 +39,7 @@ export const PERSONALIZATION_CONFIG: {
 
   typo: {
     enabled: false,
-    probability: 0.08,
+    probability: 0.03,
     maxPerTurn: 1,
     minChars: 6,
   },
@@ -74,6 +74,16 @@ export const PERSONALIZATION_CONFIG: {
     enabled: true,
     characters: [],
     stickers: [],
+    folders: [],
+    autoSend: {
+      enabled: true,
+      probability: 0.2,
+      cooldownMs: 20_000,
+      delayMs: 5_000,
+      minChars: 3,
+      intentGate: true,
+      modelAnalysis: true,
+    },
   },
 
   expression: {
