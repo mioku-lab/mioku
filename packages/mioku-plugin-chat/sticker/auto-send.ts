@@ -11,7 +11,7 @@ import type {
   ToolContext,
 } from "../types";
 import type { EmojiAgent } from "../humanize";
-import { sendEmojiToTarget } from "../core/send/emoji";
+import { sendStickerToTarget } from "../core/send/emoji";
 import { isRecord } from "../utils/record";
 
 const MAX_GENERATION_ENTRIES = 1000;
@@ -184,7 +184,8 @@ export class StickerAutoSendManager {
     const target = input.target.groupId
       ? ({ type: "group", group_id: input.target.groupId } as const)
       : ({ type: "private", user_id: input.target.userId } as const);
-    const sent = await sendEmojiToTarget(
+    // 与 send_sticker 工具共用动画表情发送与回退
+    const sent = await sendStickerToTarget(
       this.deps.ctx,
       bot,
       target,
