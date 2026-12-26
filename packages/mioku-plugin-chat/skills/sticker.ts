@@ -10,7 +10,10 @@ import type { ChatConfigProvider, ChatTurnEvent } from "../types";
 import type { StickerLibrary } from "../sticker/library";
 import type { StickerEntry } from "../sticker/types";
 import { resolveFaceId, suggestFaceNames } from "../sticker/face";
-import { sendEmojiToTarget } from "../core/send/emoji";
+import {
+  sendStickerToTarget,
+  stickerImageSegment,
+} from "../core/send/emoji";
 import { isRecord } from "../utils/record";
 
 interface StickerToolRuntime {
@@ -106,7 +109,7 @@ async function sendStickerImage(
   const sent = await sendSegments(
     ctx,
     event,
-    [ctx.segment.image(path, { local: true })],
+    [stickerImageSegment(ctx, event.bot, `file://${path}`)],
     logger,
   );
   if (sent) return true;
@@ -116,7 +119,7 @@ async function sendStickerImage(
     (event.self_id ? ctx.pickBot(String(event.self_id)) : undefined);
   if (!bot) return false;
   if (event.group_id != null) {
-    return sendEmojiToTarget(
+    return sendStickerToTarget(
       ctx,
       bot,
       { type: "group", group_id: String(event.group_id) },
@@ -124,7 +127,7 @@ async function sendStickerImage(
     );
   }
   if (event.user_id != null) {
-    return sendEmojiToTarget(
+    return sendStickerToTarget(
       ctx,
       bot,
       { type: "private", user_id: String(event.user_id) },

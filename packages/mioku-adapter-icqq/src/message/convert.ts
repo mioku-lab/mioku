@@ -47,8 +47,12 @@ const toIcqqElement = (segment: MessageSegment): MessageElem | string => {
     }
     case 'face':
       return icqqSegment.face(num(data.id))
-    case 'image':
-      return icqqSegment.image(String(data.file ?? data.url ?? ''))
+    case 'image': {
+      const image = icqqSegment.image(String(data.file ?? data.url ?? ''))
+      if (data.asface === true) image.asface = true
+      if (typeof data.summary === 'string') image.summary = data.summary
+      return image
+    }
     case 'record':
       return icqqSegment.record(String(data.file ?? data.url ?? ''))
     case 'video':
