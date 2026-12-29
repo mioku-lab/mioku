@@ -61,10 +61,7 @@ export class GroupEventPerception {
     this.db = db;
   }
 
-  /**
-   * 记录一个群事件。同一人同类动作在窗口内合并计数，只落一条。
-   * 返回是否新落库（合并进已有那条时返回 false）。
-   */
+  /** 记录一个群事件 */
   record(input: PerceivedEventInput): boolean {
     const groupId = String(input.groupId || "").trim();
     if (!groupId || !input.kind) return false;
@@ -145,10 +142,7 @@ export class GroupEventPerception {
     }
   }
 
-  /**
-   * 构造本轮要注入的感知结果：撤回做成贴回聊天记录的标记，
-   * 其余动作直接写成一段事实。没有事件时返回空对象。
-   */
+  /** 构造本轮注入的群事件感知 */
   buildContexts(input: GroupEventPerceptionInput): GroupEventContexts {
     const groupId = String(input.groupId || "").trim();
     if (!groupId) return {};

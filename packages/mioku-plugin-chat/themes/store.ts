@@ -120,12 +120,7 @@ export function findTheme<T extends { id: string }>(
   return themes.find((theme) => theme.id === normalized);
 }
 
-/**
- * 把选中的主题包展开到 ChatConfig。
- *
- * 选择为空、包不存在时保留 personalization 里的内联配置，作为旧配置与
- * 删除主题后的兜底。
- */
+/** 把选中主题包展开到 ChatConfig */
 export function applyPersonalizationThemes(
   config: ChatConfig,
   catalog: ThemeCatalog,

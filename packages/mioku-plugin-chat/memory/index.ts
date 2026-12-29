@@ -49,13 +49,7 @@ export interface ChatMemoryApi {
   forget(input: { group: string; memoryId: number }): Promise<boolean>;
 }
 
-/**
- * 群聊记忆引擎。
- *
- * 写：群消息进缓冲，窗口攒够后由工作模型异步抽取记忆与群员轮廓；
- * 读：轮廓直读 + 混合检索，渲染成一段注入块，只塞进动态上下文；
- * 缓存：同一条消息引发的多轮对话复用同一块文本，写入即失效。
- */
+/** 群聊记忆引擎 */
 export class MemoryEngine {
   private readonly store: MemoryStore;
   private readonly index: MemoryIndex;

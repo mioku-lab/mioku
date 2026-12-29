@@ -7,10 +7,7 @@ export interface SkillToolEntry {
   tool: AITool;
 }
 
-/**
- * 技能会话管理器
- * 管理每个 session 的技能加载和工具注册
- */
+/** 技能会话管理器 */
 export class SkillSessionManager {
   private sessions: Map<string, Map<string, SkillSession>> = new Map();
   private features: Map<string, Map<string, FeatureSession>> = new Map();

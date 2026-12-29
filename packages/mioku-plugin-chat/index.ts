@@ -54,6 +54,7 @@ import { clearImageHashCache } from "./core/media/image-analyzer";
 import { StickerLibrary } from "./sticker/library";
 import { StickerAutoSendManager } from "./sticker/auto-send";
 import { createStickerSkill } from "./skills/sticker";
+import { SelfStateMonitor } from "./core/self/monitor";
 
 export { resolveRoleInstances };
 
@@ -256,6 +257,7 @@ export default definePlugin({
       configProvider,
       logger: ctx.logger,
     });
+    const selfState = new SelfStateMonitor(ctx);
     pluginCtx = {
       ctx,
       configProvider,
@@ -293,10 +295,16 @@ export default definePlugin({
       runWithRateLimitGuard: rateLimitGuard.run.bind(rateLimitGuard),
       proactiveManager,
       ambientReply,
+      selfState,
     };
     proactiveManager.start();
+    selfState.start();
     ctx.handle("runtime:ready", () => {
       proactiveManager.onRuntimeReady();
+      selfState.refresh();
+    });
+    ctx.onBot("connected", () => {
+      selfState.refresh();
     });
 
     const skillCleanupTimer = setInterval(
@@ -346,6 +354,7 @@ export default definePlugin({
       aiService.removeSkill?.("sticker");
       proactiveManager.dispose();
       ambientReply.dispose();
+      selfState.dispose();
       stickerAutoSend.dispose();
       stickerLibrary.dispose();
       pluginCtx.groupEvents.dispose();

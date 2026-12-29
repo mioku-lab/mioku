@@ -50,10 +50,7 @@ function defaultChatConfig(): ChatConfig {
   return merged;
 }
 
-/**
- * 老的 personalization.json 里有一个同名的 memory 段（groupHistoryLimit 之类，
- * 早已没有任何代码读取）。不剥掉的话，它会在深合并时和新记忆配置抢 memory 这个键。
- */
+/** 剥掉遗留的 memory 段 */
 function stripLegacyPersonalization(raw: unknown): Record<string, unknown> {
   if (!isRecord(raw)) return {};
   const next: Record<string, unknown> = { ...raw };
@@ -62,13 +59,7 @@ function stripLegacyPersonalization(raw: unknown): Record<string, unknown> {
   return next;
 }
 
-/**
- * 合并各配置文件 → 完整 ChatConfig。
- *
- * base / settings 平铺在顶层；personalization 先剥掉遗留键；
- * memory 文件对应 ChatConfig.memory 这一块，必须包一层再合并。
- * 抽成纯函数是为了能脱离框架直接验证（见 scripts/memory-smoke.ts）。
- */
+/** 合并配置文件为 ChatConfig */
 export function mergeChatConfigFiles(input: {
   base?: unknown;
   settings?: unknown;

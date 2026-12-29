@@ -6,10 +6,7 @@ import { prepareImageUrlsForModel } from "./media/image-compress";
 import { getSegmentSourceCandidates } from "./media/history-media";
 import { imagePart, textPart } from "./model-content";
 
-/**
- * 多模态内容管理器
- * 负责处理图片、视频等多模态内容的描述和分析
- */
+/** 多模态内容管理器 */
 
 /**
  * 图片描述结果
@@ -20,14 +17,7 @@ export interface ImageDescriptionResult {
   error?: string;
 }
 
-/**
- * 使用多模态工作模型描述图片
- * @param ai AI 实例
- * @param imageUrl 图片 URL
- * @param model 多模态工作模型名称
- * @param context 可选的上下文信息（例如用户的问题）
- * @returns 图片描述结果
- */
+/** 用多模态工作模型描述图片 */
 export async function describeImage(
   ai: AIInstance,
   imageUrl: string,

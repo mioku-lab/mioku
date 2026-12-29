@@ -13,11 +13,7 @@ export interface GifFramesResult {
   buffer: Buffer; // 原始 GIF buffer
 }
 
-/**
- * 从 GIF 提取三帧（第一帧、中间帧、末尾帧）
- * @param gifUrl GIF 图片 URL
- * @returns 三帧的 base64 编码和原始 buffer
- */
+/** 从 GIF 提取三帧 */
 export async function extractGifFrames(
   gifUrl: string,
 ): Promise<GifFramesResult | null> {
@@ -97,10 +93,7 @@ export async function extractGifFrames(
   }
 }
 
-/**
- * 检查 URL 是否为 GIF
- * 优先检查 URL 后缀，其次检测文件内容
- */
+/** 检查 URL 是否为 GIF */
 export async function isGifUrl(url: string): Promise<boolean> {
   if (url.toLowerCase().includes(".gif")) {
     return true;

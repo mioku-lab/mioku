@@ -51,10 +51,7 @@ function localQuoteResolution(
   };
 }
 
-/**
- * 解析被引用消息是谁说的。平台还能取到就先用平台消息，取不到再查本地记录；
- * 两边都没有才交给工作模型判断，能用消息本身确认时不再猜。
- */
+/** 解析被引用消息的发送者 */
 export async function resolveQuote(
   e: MessageEvent,
   ctx: MiokuContext,

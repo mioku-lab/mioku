@@ -77,10 +77,7 @@ function scoreByKeywords(text: string, keywords: string[]): number {
   return matched / keywords.length;
 }
 
-/**
- * 资料查找：记忆（语义）→ 话题摘要（字面）→ 原文（LIKE）三路合并。
- * 三路各自排序后按「更相关、更近」混合，去重后交给模型。
- */
+/** 资料查找 */
 export class Recall {
   constructor(private readonly deps: RecallDeps) {}
 

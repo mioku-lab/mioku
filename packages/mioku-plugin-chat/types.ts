@@ -44,10 +44,7 @@ export interface ChatSender extends SenderInfo {
   readonly title?: string;
 }
 
-/**
- * 触发本轮对话的事件。
- * 真实消息/通知事件都满足它；运行时按目标发起时只合成身份字段。
- */
+/** 触发本轮对话的事件 */
 export interface ChatTurnEvent {
   readonly self_id?: string;
   readonly message_type?: string;
@@ -85,20 +82,12 @@ export interface EmotionConfig {
   emotions: Record<string, EmotionEntryConfig>;
 }
 
-/**
- * 伪人模式配置
- *
- * 开启后停用情绪系统，并把人类模仿指南注入每一轮提示词。
- */
+/** 伪人模式配置 */
 export interface PseudoHumanConfig {
   enabled: boolean;
 }
 
-/**
- * 错别字模拟配置
- *
- * 按概率在发出前把一个字换成音近的错字，不交给模型决定。
- */
+/** 错别字模拟配置 */
 export interface TypoConfig {
   enabled: boolean;
   /** 每条消息的触发概率 (0-1) */
@@ -164,13 +153,7 @@ export interface EmojiConfig {
   autoSend: EmojiAutoSendConfig;
 }
 
-/**
- * 表达习惯配置
- *
- * 不再用工作模型总结、也不落库：主对话被触发时直接拉目标用户最近的发言，
- * 从中抽若干条当风格样本注入。sampleSize 同时是拉取条数的上限依据。
- * 详见 humanize/style-samples.ts。
- */
+/** 表达习惯配置 */
 export interface ExpressionConfig {
   enabled: boolean;
   // 从该用户最近多少条发言里挑样本
@@ -198,10 +181,7 @@ export interface RetentionConfig {
   cleanupIntervalMs: number;
 }
 
-/**
- * 动态延迟配置
- * 根据互动人数动态调整回复延迟
- */
+/** 动态延迟配置 */
 export interface DynamicDelayConfig {
   enabled: boolean;
   // 互动窗口 在这个区间内统计群聊活跃程度
@@ -212,10 +192,7 @@ export interface DynamicDelayConfig {
   maxDelayMs: number;
 }
 
-/**
- * 群聊主动消息配置
- * enabled 总开关；groups 为空表示全部群，非空时只在这些群生效
- */
+/** 群聊主动消息配置 */
 export interface ProactiveConfig {
   enabled: boolean;
   groups: string[];
@@ -225,10 +202,7 @@ export interface ProactiveConfig {
   maxUnanswered: number;
 }
 
-/**
- * 非唤醒群消息接话配置
- * enabled 总开关；groups 为空表示全部群，非空时只在这些群生效
- */
+/** 非唤醒群消息接话配置 */
 export interface AmbientReplyConfig {
   enabled: boolean;
   groups: string[];
@@ -346,10 +320,7 @@ export interface ChatConfig {
   memory: MemoryConfig;
 }
 
-/**
- * 每群单独的开关覆盖
- * 不填写的开关回退到全局默认；私聊会话不使用此覆盖
- */
+/** 每群单独的开关覆盖 */
 export interface ChatGroupOverrides {
   emoji?: { enabled?: boolean };
   /** 记忆只给必要的开关：敏感群可以整群关掉 */

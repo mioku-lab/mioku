@@ -112,10 +112,7 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/**
- * 从当前历史里整理群聊现场。这里只输出可验证的事实与候选，
- * “到底是不是在等人回答”留给主模型结合记录判断。
- */
+/** 从历史里整理群聊现场 */
 export function buildGroupSituation(
   input: GroupSituationInput,
 ): GroupSituation {

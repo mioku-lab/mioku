@@ -37,10 +37,7 @@ export class ExpressionSampler {
     private readonly getConfig: ChatConfigProvider,
   ) {}
 
-  /**
-   * 构造风格样本块。样本来自本群最近的普通发言，不再只取触发者，
-   * 避免机器人跟着某一个人的口头禅走。
-   */
+  /** 构造风格样本块 */
   buildStyleSamples(sessionId: string): string {
     const key = String(sessionId || "").trim();
     if (!key) return "";

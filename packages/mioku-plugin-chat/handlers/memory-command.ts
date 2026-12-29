@@ -19,12 +19,7 @@ function formatTime(timestamp: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/**
- * 记忆运维命令。
- *
- * 这些是给管理员「看得见、能兜底」用的：状态、检索、忘掉、清空、重建。
- * 普通成员的检索直接走模型工具，不需要记命令。
- */
+/** 记忆运维命令 */
 export async function handleMemoryCommand(
   pluginCtx: ChatPluginContext,
   event: MessageEvent,

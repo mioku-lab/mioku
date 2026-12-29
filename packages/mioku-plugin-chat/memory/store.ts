@@ -100,10 +100,7 @@ export interface ListItemsOptions {
   includeInactive?: boolean;
 }
 
-/**
- * 记忆库：与聊天记录分开一个 sqlite 文件，便于整体备份、清空与独立保留期。
- * 数据量在「每天几十条」量级，因此用即时 SQL 而不是预编译缓存。
- */
+/** 记忆库 */
 export class MemoryStore {
   private readonly db: Database;
 

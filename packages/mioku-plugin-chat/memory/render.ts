@@ -77,10 +77,7 @@ export interface RenderOptions {
   profiles?: MemberProfile[];
 }
 
-/**
- * 渲染注入块。顺序与措辞稳定（同输入产出同一段文本），这样同一轮里
- * 多次组装请求时尾部字节一致，provider 的前缀缓存不容易被自己打散。
- */
+/** 渲染注入块 */
 export function renderMemoryBlock(
   items: MemoryItem[],
   options: RenderOptions,

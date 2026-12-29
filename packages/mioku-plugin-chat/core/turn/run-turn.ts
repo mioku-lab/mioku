@@ -22,6 +22,7 @@ import { runChat } from "../chat-engine";
 import type { TurnPrompt } from "../prompt";
 import { loadChatHistory } from "../history/group-history";
 import { buildGroupSituation, renderGroupSituation } from "../group/situation";
+import { renderSelfState } from "../self/render";
 import { buildToolContext } from "./tool-context";
 import { finalizeChatTurn } from "./finalize";
 
@@ -169,7 +170,7 @@ export async function runChatTurn(
     sessionManager.getOrCreate(`personal:${userId}`, "personal", userId);
   }
 
-  const [history, botRole, groupInfo] = await Promise.all([
+  const [history, botRole, groupInfo, selfState] = await Promise.all([
     isNotice
       ? Promise.resolve([] as ChatMessage[])
       : loadChatHistory(ctx, db, target, cfg.historyCount),
@@ -177,6 +178,7 @@ export async function runChatTurn(
     groupId && !isNotice
       ? getGroupInfoData(ctx, groupId, selfId, event?.group_name)
       : { groupName: event?.group_name, memberCount: undefined },
+    isNotice ? Promise.resolve(undefined) : pluginCtx.selfState.build(),
   ]);
   const targetMessage = await req.targetMessage;
   const botNickname = resolveBotNickname(ctx, cfg, selfId, event);
@@ -239,6 +241,7 @@ export async function runChatTurn(
     ...(situation
       ? { situationContext: renderGroupSituation(situation), situation }
       : {}),
+    ...(selfState ? { selfContext: renderSelfState(selfState) } : {}),
     ...(memoryContext ? { memoryContext } : {}),
     sessionId,
     replyType,

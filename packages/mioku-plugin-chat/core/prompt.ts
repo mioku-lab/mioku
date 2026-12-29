@@ -42,6 +42,7 @@ export interface TurnPrompt {
   /** 群聊现场：上次发言后的变化、可能悬着的话题等 */
   situationContext?: string;
   situation?: GroupSituation;
+  selfContext?: string;
   recallMarks?: Map<string, string>;
   replyType: ReplyContextType;
   reviewMessages?: ReviewMessages;
@@ -381,6 +382,7 @@ export function buildDynamicUserContext(ctx: DynamicPromptContext): string {
 
   if (ctx.eventContext) sections.push(ctx.eventContext);
   if (ctx.situationContext) sections.push(ctx.situationContext);
+  if (ctx.selfContext) sections.push(ctx.selfContext);
 
   // 情绪只给一句语气提示，放在背景之前；不再用长例句接管最后一屏。
   if (!isNotice && !isPseudoHumanEnabled(ctx.config)) {

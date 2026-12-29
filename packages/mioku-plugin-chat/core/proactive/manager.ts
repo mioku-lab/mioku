@@ -76,11 +76,7 @@ function randomDelayMs(config: ChatConfig["proactive"]): number {
   return min + Math.floor(Math.random() * (max - min + 1));
 }
 
-/**
- * 群聊主动消息调度。定时器只负责提醒，真正触发时重新读取配置、现场和限制；
- * 发送仍复用 runChatTurn，所以历史、记忆、工具、限流和入库不会绕开。
- * 指定群聊优先于全局开关：选了群就只在该群生效。
- */
+/** 群聊主动消息调度 */
 export class ProactiveManager {
   private readonly groups = new Map<string, ProactiveGroupRuntime>();
   private timer?: NodeJS.Timeout;

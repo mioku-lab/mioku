@@ -123,11 +123,7 @@ export function resolveRoleInstances(
   };
 }
 
-/**
- * 没有角色绑定、但 chat/base 里还留着旧版 apiUrl/apiKey 时，
- * 用它们临时创建 main/work/vision 三个实例并绑定角色。
- * 返回是否创建了实例。
- */
+/** 旧版 apiUrl/apiKey 的角色兜底 */
 export async function createLegacyRoleInstances(
   aiService: AIService,
   config: ChatConfig,

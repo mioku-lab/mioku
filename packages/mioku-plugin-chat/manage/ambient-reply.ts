@@ -39,10 +39,7 @@ interface AmbientManagerDeps {
   logger: Logger;
 }
 
-/**
- * 非唤醒群消息的接话。默认关闭；启用后也只在群聊落定后询问工作模型，
- * 模型可以只输出 [NO_REPLY] 不回复。
- */
+/** 非唤醒群消息接话 */
 export class AmbientReplyManager {
   private readonly candidates = new Map<string, AmbientCandidate>();
   private readonly versions = new Map<string, number>();

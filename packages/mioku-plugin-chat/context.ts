@@ -23,6 +23,7 @@ import type { StickerAutoSendManager } from "./sticker/auto-send";
 import type { MatchMessageCommands } from "./types";
 import type { ProactiveManager } from "./core/proactive/manager";
 import type { AmbientReplyManager } from "./manage/ambient-reply";
+import type { SelfStateMonitor } from "./core/self/monitor";
 
 export type RunRateLimitGuard = RateLimitGuard["run"];
 
@@ -55,6 +56,7 @@ export interface ChatPluginContext {
   runWithRateLimitGuard: RunRateLimitGuard;
   proactiveManager: ProactiveManager;
   ambientReply: AmbientReplyManager;
+  selfState: SelfStateMonitor;
 }
 
 export interface ChatRuntimeState {
