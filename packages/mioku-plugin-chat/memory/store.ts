@@ -143,6 +143,8 @@ export class MemoryStore {
         ON memory_items(group_id, active, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_memory_items_user
         ON memory_items(group_id, user_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_memory_items_lookup
+        ON memory_items(group_id, content);
 
       CREATE TABLE IF NOT EXISTS member_profiles (
         group_id      TEXT NOT NULL,
@@ -287,6 +289,38 @@ export class MemoryStore {
       )
       .all(params) as ItemRow[];
     return rows.map(toItem);
+  }
+
+  listAllItems(options: { includeInactive?: boolean } = {}): MemoryItem[] {
+    const rows = this.db
+      .query(
+        `SELECT * FROM memory_items
+         ${options.includeInactive ? "" : "WHERE active = 1"}
+         ORDER BY updated_at DESC, id DESC`,
+      )
+      .all() as ItemRow[];
+    return rows.map(toItem);
+  }
+
+  findItemId(groupId: string, content: string, userId?: string): number | null {
+    const row = this.db
+      .query(
+        `SELECT id FROM memory_items
+         WHERE group_id = ? AND content = ? AND COALESCE(user_id, '') = ?
+         LIMIT 1`,
+      )
+      .get(groupId, content, userId ?? "") as { id: number } | null;
+    return row?.id ?? null;
+  }
+
+  insertItems(items: MemoryItem[]): number[] {
+    if (items.length === 0) return [];
+    const insert = this.db.transaction((batch: MemoryItem[]) => {
+      const ids: number[] = [];
+      for (const item of batch) ids.push(this.insertItem(item));
+      return ids;
+    });
+    return insert(items);
   }
 
   countItems(groupId?: string): number {
@@ -443,6 +477,13 @@ export class MemoryStore {
          ORDER BY updated_at DESC LIMIT ?`,
       )
       .all(groupId, Math.max(1, Math.min(safe, 500))) as ProfileRow[];
+    return rows.map(toProfile);
+  }
+
+  listAllProfiles(): MemberProfile[] {
+    const rows = this.db
+      .query("SELECT * FROM member_profiles ORDER BY updated_at DESC")
+      .all() as ProfileRow[];
     return rows.map(toProfile);
   }
 

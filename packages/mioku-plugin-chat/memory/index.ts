@@ -7,7 +7,15 @@ import { MemoryExtractor } from "./extract";
 import { Recall, formatProfile, formatRecallHits } from "./recall";
 import { renderMemoryBlock } from "./render";
 import { MemoryStore } from "./store";
-import type { MemoryStatus } from "./types";
+import { buildMemoryExport } from "./portable/export";
+import { parseMemoryImport } from "./portable/parse";
+import type {
+  MemoryExport,
+  MemoryImportResult,
+  MemoryTransferFormat,
+  PortableMemoryProfile,
+} from "./portable/types";
+import type { MemberProfile, MemoryItem, MemoryStatus } from "./types";
 import { MemoryIndex } from "./vector";
 import type { VectorServiceApi } from "mioku-service-vector";
 
@@ -47,6 +55,11 @@ export interface ChatMemoryApi {
   }): Promise<string>;
   memberProfile(input: { group: string; who: string }): Promise<string>;
   forget(input: { group: string; memoryId: number }): Promise<boolean>;
+  exportMemories(format?: MemoryTransferFormat): MemoryExport;
+  importMemories(input: {
+    content: string;
+    groupId?: string;
+  }): Promise<MemoryImportResult>;
 }
 
 /** 群聊记忆引擎 */
@@ -283,6 +296,115 @@ export class MemoryEngine {
     return ids.length;
   }
 
+  exportMemories(format: MemoryTransferFormat = "mioku"): MemoryExport {
+    return buildMemoryExport(
+      format,
+      this.store.listAllItems(),
+      this.store.listAllProfiles(),
+    );
+  }
+
+  async importMemories(input: {
+    content: string;
+    groupId?: string;
+  }): Promise<MemoryImportResult> {
+    const parsed = parseMemoryImport(input.content);
+    const targetGroup = input.groupId?.trim() || undefined;
+    const now = Date.now();
+    const items: MemoryItem[] = [];
+    const profiles: MemberProfile[] = [];
+    const groups = new Set<string>();
+    const seen = new Set<string>();
+    let skipped = parsed.skipped;
+    let invalid = parsed.invalid;
+    let missingGroup = 0;
+    let profileCount = 0;
+
+    for (const candidate of parsed.items) {
+      const groupId = candidate.groupId?.trim() || targetGroup;
+      if (!groupId) {
+        missingGroup += 1;
+        continue;
+      }
+      const content = candidate.content.trim();
+      if (!content) {
+        invalid += 1;
+        continue;
+      }
+      const userId = candidate.userId?.trim() || undefined;
+      const dedupeKey = `${groupId}\u0000${userId ?? ""}\u0000${content}`;
+      if (seen.has(dedupeKey)) {
+        skipped += 1;
+        continue;
+      }
+      if (this.store.findItemId(groupId, content, userId) !== null) {
+        skipped += 1;
+        continue;
+      }
+      seen.add(dedupeKey);
+      groups.add(groupId);
+      items.push({
+        groupId,
+        ...(userId ? { userId } : {}),
+        ...(candidate.userName ? { userName: candidate.userName } : {}),
+        kind: candidate.kind,
+        content,
+        ...(candidate.detail ? { detail: candidate.detail } : {}),
+        ...(candidate.quote ? { quote: candidate.quote } : {}),
+        importance: candidate.importance,
+        confidence: candidate.confidence,
+        sourceMessageIds: candidate.sourceMessageIds,
+        ...(candidate.windowStartAt !== undefined
+          ? { windowStartAt: candidate.windowStartAt }
+          : {}),
+        ...(candidate.windowEndAt !== undefined
+          ? { windowEndAt: candidate.windowEndAt }
+          : {}),
+        active: true,
+        createdAt: candidate.createdAt || now,
+        updatedAt: now,
+      });
+    }
+
+    const ids = this.store.insertItems(items);
+    if (ids.length > 0) {
+      const inserted = items
+        .map((item, index) => ({ ...item, id: ids[index] ?? 0 }))
+        .filter((item) => item.id > 0);
+      await this.index.syncItems(inserted);
+    }
+
+    for (const candidate of parsed.profiles) {
+      const groupId = candidate.groupId?.trim() || targetGroup;
+      if (!groupId) {
+        missingGroup += 1;
+        continue;
+      }
+      const existing = this.store.getProfile(groupId, candidate.userId);
+      const profile = mergeProfile(existing, candidate, groupId, now);
+      this.store.upsertProfile(profile);
+      profiles.push(profile);
+      groups.add(groupId);
+      profileCount += 1;
+    }
+    if (profiles.length > 0) {
+      await this.index.syncProfiles(profiles);
+    }
+    for (const groupId of groups) this.cache.invalidateGroup(groupId);
+    if (ids.length > 0) {
+      this.deps.logger.info(
+        `[memory] 导入记忆 ${ids.length} 条，跳过 ${skipped} 条，缺少群号 ${missingGroup} 条`,
+      );
+    }
+    return {
+      added: ids.length,
+      skipped,
+      invalid,
+      missingGroup,
+      profiles: profileCount,
+    };
+  }
+
   async reindex(): Promise<string> {
     return this.index.reindex();
   }
@@ -324,6 +446,8 @@ export class MemoryEngine {
     recallContext: (input) => this.apiRecallContext(input),
     memberProfile: (input) => this.apiMemberProfile(input),
     forget: (input) => this.apiForget(input),
+    exportMemories: (format) => this.exportMemories(format),
+    importMemories: (input) => this.importMemories(input),
   };
 
   listGroups(): Array<{ groupId: string; groupName?: string; items: number }> {
@@ -384,6 +508,61 @@ export class MemoryEngine {
     this.cache.clear();
     this.store.close();
   }
+}
+
+function mergeList(left: string[], right: string[]): string[] {
+  return Array.from(
+    new Set([...left, ...right].map((item) => item.trim()).filter(Boolean)),
+  );
+}
+
+function mergeNote(left: string, right: string): string {
+  const existing = left.trim();
+  const incoming = right.trim();
+  if (!incoming) return existing;
+  if (!existing) return incoming;
+  if (existing.includes(incoming)) return existing;
+  return `${existing}\n${incoming}`;
+}
+
+function mergeProfile(
+  existing: MemberProfile | null,
+  incoming: PortableMemoryProfile,
+  groupId: string,
+  now: number,
+): MemberProfile {
+  if (!existing) {
+    return {
+      groupId,
+      userId: incoming.userId,
+      name: incoming.name,
+      aliases: incoming.aliases,
+      traits: incoming.traits,
+      habits: incoming.habits,
+      topics: incoming.topics,
+      relations: incoming.relations,
+      note: incoming.note,
+      messagesSeen: incoming.messagesSeen,
+      profileSeen: incoming.profileSeen,
+      createdAt: incoming.createdAt || now,
+      updatedAt: now,
+    };
+  }
+  return {
+    groupId,
+    userId: existing.userId,
+    name: existing.name || incoming.name,
+    aliases: mergeList(existing.aliases, incoming.aliases),
+    traits: mergeList(existing.traits, incoming.traits),
+    habits: mergeList(existing.habits, incoming.habits),
+    topics: mergeList(existing.topics, incoming.topics),
+    relations: mergeList(existing.relations, incoming.relations),
+    note: mergeNote(existing.note, incoming.note),
+    messagesSeen: Math.max(existing.messagesSeen, incoming.messagesSeen),
+    profileSeen: Math.max(existing.profileSeen, incoming.profileSeen),
+    createdAt: existing.createdAt,
+    updatedAt: now,
+  };
 }
 
 function withTimeout<T>(

@@ -9,9 +9,7 @@ import type { MemberProfile, MemoryItem } from "./types";
 export const MEMORY_COLLECTION = "chat.memory";
 export const PROFILE_COLLECTION = "chat.profile";
 export const MESSAGE_COLLECTION_PREFIX = "chat.msg.";
-/** 记忆检索里字面匹配权重要高一些：默认 0.9 稠密会把“猫娘”这类精确词挤出窗口 */
 const MEMORY_DENSE_WEIGHT = 0.6;
-/** 单群原文索引上限，超过按写入时间淘汰（稠密检索本来也只扫最新 2 万条） */
 const MESSAGE_COLLECTION_MAX_RECORDS = 20000;
 
 function messageCollection(groupId: string): string {
@@ -75,23 +73,40 @@ export class MemoryIndex {
     return `${who}｜${item.content}${detail}`;
   }
 
+  private itemUpsert(item: MemoryItem & { id: number }) {
+    return {
+      collection: MEMORY_COLLECTION,
+      docId: memoryDocId(item.id),
+      content: this.itemText(item),
+      metadata: {
+        groupId: item.groupId,
+        userId: item.userId ?? "",
+        userName: item.userName ?? "",
+        kind: item.kind,
+        importance: item.importance,
+        ts: item.updatedAt,
+      },
+      createdAt: item.createdAt,
+    };
+  }
+
   async syncItem(item: MemoryItem & { id: number }): Promise<void> {
     if (!this.vectors) return;
     try {
-      await this.vectors.upsert({
-        collection: MEMORY_COLLECTION,
-        docId: memoryDocId(item.id),
-        content: this.itemText(item),
-        metadata: {
-          groupId: item.groupId,
-          userId: item.userId ?? "",
-          userName: item.userName ?? "",
-          kind: item.kind,
-          importance: item.importance,
-          ts: item.updatedAt,
-        },
-        createdAt: item.createdAt,
-      });
+      await this.vectors.upsert(this.itemUpsert(item));
+    } catch (error) {
+      this.logger.warn(`[memory] 写入记忆向量失败：${error}`);
+    }
+  }
+
+  async syncItems(items: Array<MemoryItem & { id: number }>): Promise<void> {
+    if (!this.vectors || items.length === 0) return;
+    try {
+      for (let start = 0; start < items.length; start += 256) {
+        await this.vectors.upsertMany(
+          items.slice(start, start + 256).map((item) => this.itemUpsert(item)),
+        );
+      }
     } catch (error) {
       this.logger.warn(`[memory] 写入记忆向量失败：${error}`);
     }
@@ -109,8 +124,7 @@ export class MemoryIndex {
     }
   }
 
-  async syncProfile(profile: MemberProfile): Promise<void> {
-    if (!this.vectors) return;
+  private profileUpsert(profile: MemberProfile) {
     const parts = [
       profile.name,
       ...profile.aliases,
@@ -120,20 +134,42 @@ export class MemoryIndex {
       ...profile.relations,
       profile.note,
     ].filter(Boolean);
-    if (parts.length === 0) return;
+    if (parts.length === 0) return null;
+    return {
+      collection: PROFILE_COLLECTION,
+      docId: profileDocId(profile.groupId, profile.userId),
+      content: `${profile.name || profile.userId}（${profile.userId}）：${parts.join("，")}`,
+      metadata: {
+        groupId: profile.groupId,
+        userId: profile.userId,
+        userName: profile.name,
+        ts: profile.updatedAt,
+      },
+      createdAt: profile.createdAt,
+    };
+  }
+
+  async syncProfile(profile: MemberProfile): Promise<void> {
+    if (!this.vectors) return;
+    const input = this.profileUpsert(profile);
+    if (!input) return;
     try {
-      await this.vectors.upsert({
-        collection: PROFILE_COLLECTION,
-        docId: profileDocId(profile.groupId, profile.userId),
-        content: `${profile.name || profile.userId}（${profile.userId}）：${parts.join("，")}`,
-        metadata: {
-          groupId: profile.groupId,
-          userId: profile.userId,
-          userName: profile.name,
-          ts: profile.updatedAt,
-        },
-        createdAt: profile.createdAt,
-      });
+      await this.vectors.upsert(input);
+    } catch (error) {
+      this.logger.warn(`[memory] 写入轮廓向量失败：${error}`);
+    }
+  }
+
+  async syncProfiles(profiles: MemberProfile[]): Promise<void> {
+    if (!this.vectors || profiles.length === 0) return;
+    const inputs = profiles
+      .map((profile) => this.profileUpsert(profile))
+      .filter((input): input is NonNullable<typeof input> => Boolean(input));
+    if (inputs.length === 0) return;
+    try {
+      for (let start = 0; start < inputs.length; start += 256) {
+        await this.vectors.upsertMany(inputs.slice(start, start + 256));
+      }
     } catch (error) {
       this.logger.warn(`[memory] 写入轮廓向量失败：${error}`);
     }
