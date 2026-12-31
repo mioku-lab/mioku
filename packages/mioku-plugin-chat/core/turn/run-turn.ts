@@ -17,6 +17,7 @@ import {
   structuredInputOf,
   type StructuredUserInput,
 } from "../../manage/group-structured-history";
+import { eventAdapter } from "../../utils/adapter";
 import { getBotRole, getGroupInfoData } from "../../utils/group";
 import { runChat } from "../chat-engine";
 import type { TurnPrompt } from "../prompt";
@@ -208,6 +209,7 @@ export async function runChatTurn(
         sessionId,
         userId,
         userName: targetMessage.userName,
+        adapter: eventAdapter(ctx, event, selfId),
         query:
           req.memoryQuery ??
           (openQuestionQuery || memoryQueryOf(targetMessage, history)),
@@ -358,13 +360,14 @@ async function buildMemoryContext(
   pluginCtx: ChatPluginContext,
   input: {
     groupId?: string;
+    adapter?: string;
     sessionId: string;
     userId: string;
     userName: string;
     query: string;
   },
 ): Promise<string> {
-  if (!pluginCtx.memory || !input.groupId) return "";
+  if (!pluginCtx.memory) return "";
   try {
     return await pluginCtx.memory.buildContext(input);
   } catch (error) {

@@ -11,6 +11,7 @@ export type MemoryKind =
 
 export interface MemoryItem {
   id?: number;
+  /** 群号；用户记忆用 `user:<适配器>:<用户id>` 作为隔离键 */
   groupId: string;
   /** 这条记忆关于谁；群级记忆（约定、群事件）留空 */
   userId?: string;
@@ -91,6 +92,55 @@ export interface MemoryStatus extends MemoryStats {
   lastError: string;
 }
 
+/** 跨群/跨插件的用户记忆条目 */
+export interface UserMemoryItem {
+  id: number;
+  text: string;
+  kind: string;
+  tags: string[];
+  importance: number;
+  updatedAt: number;
+}
+
+/** agent 插件暴露的用户记忆接口（鸭子类型，避免跨包依赖） */
+export interface UserMemoryApi {
+  listUser(input: {
+    adapter?: string;
+    userId: string;
+    limit?: number;
+  }): UserMemoryItem[];
+  recallUser(input: {
+    adapter?: string;
+    userId: string;
+    query: string;
+    limit?: number;
+  }): Promise<UserMemoryItem[]>;
+  rememberUser(input: {
+    adapter?: string;
+    userId: string;
+    text: string;
+    kind?: string;
+    tags?: string[];
+    importance?: number;
+    sourceSessionId?: string;
+    sourceMessageId?: string;
+  }): Promise<{ id: number; merged: boolean }>;
+  updateUser(input: {
+    adapter?: string;
+    userId: string;
+    id: number;
+    text?: string;
+    kind?: string;
+    tags?: string[];
+    importance?: number;
+  }): Promise<boolean>;
+  forgetUser(input: {
+    adapter?: string;
+    userId: string;
+    id: number;
+  }): Promise<boolean>;
+}
+
 /** 群聊记忆配置（chat/memory） */
 export interface MemoryConfig {
   /** 总开关：关闭后既不抽取也不注入 */
@@ -127,7 +177,11 @@ export interface MemoryConfig {
   profileUpdateEvery: number;
   /** 是否给模型暴露 recall_* 工具 */
   recallToolsEnabled: boolean;
-  /** 每轮工具调用次数上限 */
+  /** 是否给模型暴露主动记忆/修改/遗忘工具 */
+  writeToolsEnabled: boolean;
+  /** 群聊和私聊是否使用跨插件的用户长期记忆 */
+  userMemoryEnabled: boolean;
+  /** 每轮记忆工具调用次数上限 */
   recallToolBudget: number;
   /** 工具默认回溯天数 */
   contextLookbackDays: number;

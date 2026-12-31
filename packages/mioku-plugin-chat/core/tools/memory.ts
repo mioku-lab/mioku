@@ -1,5 +1,6 @@
 import type { AITool } from "mioku";
 import type { ToolContext } from "../../types";
+import { createMemoryWriteTool } from "./memory-write";
 
 /** 单轮工具预算：和联网工具一样按轮计数，防止模型反复重试 */
 export interface MemoryToolBudget {
@@ -22,7 +23,7 @@ export function createMemoryToolBudget(max: number): MemoryToolBudget {
 function budgetExceeded(max: number) {
   return {
     success: false,
-    error: `记忆检索次数已用完（本轮上限 ${max} 次），请直接用已有信息回答。`,
+    error: `记忆工具调用次数已用完（本轮上限 ${max} 次），请直接用已有信息回答。`,
   };
 }
 
@@ -32,9 +33,24 @@ export function createMemoryTools(
 ): AITool[] {
   const memory = toolCtx.memory;
   const groupId = toolCtx.groupId;
-  if (!memory || !groupId || !toolCtx.config.memory.recallToolsEnabled) {
-    return [];
+  if (!memory || !toolCtx.config.memory.enabled) return [];
+
+  const tools: AITool[] = [];
+  if (groupId && toolCtx.config.memory.recallToolsEnabled) {
+    tools.push(...createRecallTools(toolCtx, budget));
   }
+  if (toolCtx.config.memory.writeToolsEnabled) {
+    tools.push(createMemoryWriteTool(toolCtx, memory, budget));
+  }
+  return tools;
+}
+
+function createRecallTools(
+  toolCtx: ToolContext,
+  budget: MemoryToolBudget,
+): AITool[] {
+  const memory = toolCtx.memory!;
+  const groupId = toolCtx.groupId!;
 
   return [
     {

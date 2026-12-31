@@ -229,7 +229,14 @@ export class MemoryStore {
     patch: Partial<
       Pick<
         MemoryItem,
-        "content" | "detail" | "quote" | "importance" | "confidence" | "active"
+        | "content"
+        | "detail"
+        | "quote"
+        | "kind"
+        | "userName"
+        | "importance"
+        | "confidence"
+        | "active"
       >
     >,
   ): void {
@@ -239,6 +246,8 @@ export class MemoryStore {
       ["content", "content"],
       ["detail", "detail"],
       ["quote", "quote"],
+      ["kind", "kind"],
+      ["userName", "user_name"],
       ["importance", "importance"],
       ["confidence", "confidence"],
       ["active", "active"],

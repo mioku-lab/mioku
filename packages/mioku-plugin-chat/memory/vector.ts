@@ -68,7 +68,9 @@ export class MemoryIndex {
   }
 
   private itemText(item: MemoryItem): string {
-    const who = item.userId ? item.userName || item.userId : "群";
+    const who = item.userId
+      ? item.userName || item.userId
+      : item.userName || "群";
     const detail = item.detail ? `；${item.detail}` : "";
     return `${who}｜${item.content}${detail}`;
   }

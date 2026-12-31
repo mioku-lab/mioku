@@ -4,9 +4,11 @@ import type { ChatDatabase } from "../db";
 import type { ChatConfig } from "../types";
 import { InjectionCache, hashText } from "./cache";
 import { MemoryExtractor } from "./extract";
+import { normalizeMemoryKind } from "./kinds";
 import { Recall, formatProfile, formatRecallHits } from "./recall";
 import { renderMemoryBlock } from "./render";
 import { MemoryStore } from "./store";
+import { UserMemoryBridge } from "./user-memory";
 import { buildMemoryExport } from "./portable/export";
 import { parseMemoryImport } from "./portable/parse";
 import type {
@@ -15,9 +17,22 @@ import type {
   MemoryTransferFormat,
   PortableMemoryProfile,
 } from "./portable/types";
-import type { MemberProfile, MemoryItem, MemoryStatus } from "./types";
+import type {
+  MemberProfile,
+  MemoryConfig,
+  MemoryItem,
+  MemoryStatus,
+  UserMemoryApi,
+  UserMemoryItem,
+} from "./types";
 import { MemoryIndex } from "./vector";
 import type { VectorServiceApi } from "mioku-service-vector";
+
+function clampImportance(value: unknown, fallback = 3): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(5, Math.max(1, Math.round(parsed)));
+}
 
 export interface MemoryModel {
   instance: AIInstance;
@@ -32,11 +47,17 @@ export interface MemoryEngineDeps {
   getModel(role: "working" | "main"): MemoryModel | undefined;
   /** 向量服务；未安装时记忆退化为「轮廓 + 关键词」 */
   getVectors(): VectorServiceApi | undefined;
+  /** agent 插件的用户记忆接口；未安装时用本插件存储 */
+  getAgentMemory(): UserMemoryApi | undefined;
+  /** 群记忆变化后清掉 agent 的注入缓存 */
+  clearAgentCache?(): void;
   logger: Logger;
 }
 
 export interface BuildMemoryContextInput {
   groupId?: string;
+  /** 平台适配器，用于拼接用户记忆的隔离键 */
+  adapter?: string;
   sessionId: string;
   userId: string;
   userName: string;
@@ -55,6 +76,8 @@ export interface ChatMemoryApi {
   }): Promise<string>;
   memberProfile(input: { group: string; who: string }): Promise<string>;
   forget(input: { group: string; memoryId: number }): Promise<boolean>;
+  /** 供 agent 在用户记忆变化后清掉注入缓存 */
+  clearCache(): void;
   exportMemories(format?: MemoryTransferFormat): MemoryExport;
   importMemories(input: {
     content: string;
@@ -69,6 +92,7 @@ export class MemoryEngine {
   private readonly extractor: MemoryExtractor;
   private readonly recall: Recall;
   private readonly cache: InjectionCache;
+  private readonly userMemory: UserMemoryBridge;
   private pruneTimer: NodeJS.Timeout | null = null;
   private injected = 0;
 
@@ -91,13 +115,21 @@ export class MemoryEngine {
           // 数据库里是新→旧，提示词按时间正序更好读
           .reverse(),
       logger: deps.logger,
-      onChanged: (groupId) => this.cache.invalidateGroup(groupId),
+      onChanged: (groupId) => this.invalidateGroup(groupId),
     });
     this.recall = new Recall({
       db: deps.db,
       store: this.store,
       index: this.index,
       getConfig: deps.getConfig,
+      logger: deps.logger,
+    });
+    this.userMemory = new UserMemoryBridge({
+      store: this.store,
+      index: this.index,
+      cache: this.cache,
+      getConfig: deps.getConfig,
+      getAgentMemory: deps.getAgentMemory,
       logger: deps.logger,
     });
   }
@@ -149,40 +181,26 @@ export class MemoryEngine {
    */
   async buildContext(input: BuildMemoryContextInput): Promise<string> {
     const { groupId, query } = input;
-    if (!groupId || !query.trim()) return "";
+    if (!query.trim()) return "";
     const cfg = this.deps.getConfig(groupId).memory;
     if (!cfg.enabled) return "";
 
-    const key = `${groupId}|${input.userId}|${hashText(query)}`;
+    const scopeKey = groupId
+      ? groupId
+      : this.userMemory.scopeOf(input.adapter, input.userId);
+    const key = `${groupId ? `g:${groupId}` : `u:${scopeKey}`}|${input.userId}|${input.adapter ?? ""}|${hashText(query)}`;
     const cached = this.cache.get(key);
     if (cached !== undefined) return cached;
 
-    const work = (async (): Promise<string> => {
-      const speakerProfile = this.deps.getConfig(groupId).memory.profileEnabled
-        ? this.store.getProfile(groupId, input.userId)
-        : null;
-      const hits = await this.index.searchItems(query, {
-        groupId,
-        topK: cfg.injectTopK,
-        recencyHalfLifeMs: 14 * 24 * 60 * 60_000,
-        minRelevance: cfg.minRelevance,
-      });
-      const items = [];
-      for (const hit of hits) {
-        const docId = String(hit.docId ?? "");
-        const id = docId.startsWith("mem:") ? Number(docId.slice(4)) : 0;
-        const item = id > 0 ? this.store.getItem(id) : null;
-        if (item) items.push(item);
-      }
-      if (items.length === 0 && !speakerProfile) return "";
-      return renderMemoryBlock(items, {
-        maxChars: cfg.injectMaxChars,
-        // 自动注入只给线索；原话留给 .记忆 搜索，避免模型背档案。
-        includeQuote: false,
-        compact: true,
-        ...(speakerProfile ? { speakerProfile } : {}),
-      });
-    })();
+    const groupWork = groupId
+      ? this.collectGroupBlock(groupId, input.userId, query, cfg)
+      : Promise.resolve("");
+    const userWork = cfg.userMemoryEnabled
+      ? this.collectUserBlock(input, cfg, Boolean(groupId))
+      : Promise.resolve("");
+    const work = Promise.all([groupWork, userWork]).then((parts) =>
+      parts.filter(Boolean).join("\n\n"),
+    );
 
     const block = await withTimeout(
       work,
@@ -194,8 +212,292 @@ export class MemoryEngine {
     );
 
     if (block) this.injected += 1;
-    this.cache.set(key, groupId, block);
+    this.cache.set(key, scopeKey, block);
     return block;
+  }
+
+  private async collectGroupBlock(
+    groupId: string,
+    userId: string,
+    query: string,
+    cfg: MemoryConfig,
+  ): Promise<string> {
+    const speakerProfile = cfg.profileEnabled
+      ? this.store.getProfile(groupId, userId)
+      : null;
+    const hits = await this.index.searchItems(query, {
+      groupId,
+      topK: cfg.injectTopK,
+      recencyHalfLifeMs: 14 * 24 * 60 * 60_000,
+      minRelevance: cfg.minRelevance,
+    });
+    const items = [];
+    for (const hit of hits) {
+      const docId = String(hit.docId ?? "");
+      const id = docId.startsWith("mem:") ? Number(docId.slice(4)) : 0;
+      const item = id > 0 ? this.store.getItem(id) : null;
+      if (item) items.push(item);
+    }
+    if (items.length === 0 && !speakerProfile) return "";
+    return renderMemoryBlock(items, {
+      maxChars: cfg.injectMaxChars,
+      // 自动注入只给线索；原话留给 .记忆 搜索，避免模型背档案。
+      includeQuote: false,
+      compact: true,
+      ...(speakerProfile ? { speakerProfile } : {}),
+    });
+  }
+
+  private async collectUserBlock(
+    input: BuildMemoryContextInput,
+    cfg: MemoryConfig,
+    inGroup: boolean,
+  ): Promise<string> {
+    const maxChars = inGroup
+      ? Math.floor(cfg.injectMaxChars / 2)
+      : cfg.injectMaxChars;
+    if (maxChars <= 0) return "";
+    return withTimeout(
+      this.userMemory.context({
+        adapter: input.adapter,
+        userId: input.userId,
+        query: input.query,
+        limit: Math.max(
+          1,
+          inGroup ? Math.min(cfg.injectTopK, 5) : cfg.injectTopK,
+        ),
+        maxChars,
+      }),
+      Math.max(50, inGroup ? Math.floor(cfg.injectTimeoutMs / 2) : cfg.injectTimeoutMs),
+      () => "",
+    );
+  }
+
+  /** 模型主动写一条群记忆；相似条目会合并 */
+  async rememberGroupMemory(input: {
+    groupId: string;
+    userId?: string;
+    userName?: string;
+    kind?: string;
+    content: string;
+    detail?: string;
+    importance?: number;
+  }): Promise<{ id: number; merged: boolean }> {
+    const cfg = this.deps.getConfig(input.groupId).memory;
+    if (!cfg.enabled) throw new Error("记忆功能未开启");
+    const content = input.content.replace(/\s+/g, " ").trim().slice(0, 600);
+    if (!content) throw new Error("记忆内容不能为空");
+    const kind = normalizeMemoryKind(input.kind);
+    const importance = clampImportance(input.importance);
+    const detail = input.detail
+      ? input.detail.replace(/\s+/g, " ").trim().slice(0, 240)
+      : undefined;
+
+    const exact = this.store.findItemId(
+      input.groupId,
+      content,
+      input.userId,
+    );
+    if (exact !== null) {
+      this.store.updateItem(exact, {
+        importance,
+        ...(detail ? { detail } : {}),
+      });
+      const updated = this.store.getItem(exact);
+      if (updated?.id) {
+        await this.index.syncItem({ ...updated, id: updated.id });
+      }
+      this.invalidateGroup(input.groupId);
+      return { id: exact, merged: true };
+    }
+
+    try {
+      const hits = await this.index.searchItems(content, {
+        groupId: input.groupId,
+        ...(input.userId ? { userId: input.userId } : {}),
+        topK: 1,
+      });
+      const best = hits[0];
+      const docId = String(best?.docId ?? "");
+      const existingId = docId.startsWith("mem:") ? Number(docId.slice(4)) : 0;
+      const similarity = best ? Number(best.denseScore ?? 0) : 0;
+      if (existingId > 0 && similarity >= 0.9) {
+        const current = this.store.getItem(existingId);
+        if (
+          current &&
+          current.groupId === input.groupId &&
+          (current.userId ?? "") === (input.userId ?? "")
+        ) {
+          this.store.updateItem(existingId, {
+            content:
+              content.length > current.content.length
+                ? content
+                : current.content,
+            detail:
+              detail && detail.length > (current.detail?.length ?? 0)
+                ? detail
+                : current.detail,
+            importance: Math.max(current.importance, importance),
+          });
+          const updated = this.store.getItem(existingId);
+          if (updated?.id) {
+            await this.index.syncItem({ ...updated, id: updated.id });
+          }
+          this.invalidateGroup(input.groupId);
+          return { id: existingId, merged: true };
+        }
+      }
+    } catch (error) {
+      this.deps.logger.debug(`[memory] 相似记忆合并失败：${error}`);
+    }
+
+    const now = Date.now();
+    const id = this.store.insertItem({
+      groupId: input.groupId,
+      ...(input.userId ? { userId: input.userId } : {}),
+      ...(input.userName ? { userName: input.userName } : {}),
+      kind,
+      content,
+      ...(detail ? { detail } : {}),
+      importance,
+      confidence: 1,
+      sourceMessageIds: [],
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const stored = this.store.getItem(id);
+    if (stored?.id) {
+      await this.index.syncItem({ ...stored, id: stored.id });
+    }
+    const removed = this.store.trimGroup(
+      input.groupId,
+      cfg.maxItemsPerGroup,
+    );
+    if (removed.length > 0) await this.index.removeItems(removed);
+    this.invalidateGroup(input.groupId);
+    return { id, merged: false };
+  }
+
+  /** 模型主动修改一条群记忆 */
+  async updateGroupMemory(input: {
+    groupId: string;
+    id: number;
+    content?: string;
+    detail?: string;
+    kind?: string;
+    importance?: number;
+  }): Promise<boolean> {
+    const item = this.store.getItem(input.id);
+    if (!item || item.groupId !== input.groupId) return false;
+    const patch: Partial<
+      Pick<MemoryItem, "content" | "detail" | "kind" | "importance">
+    > = {};
+    if (input.content !== undefined) {
+      const content = input.content.replace(/\s+/g, " ").trim().slice(0, 600);
+      if (!content) throw new Error("记忆内容不能为空");
+      patch.content = content;
+    }
+    if (input.detail !== undefined) {
+      patch.detail = input.detail.replace(/\s+/g, " ").trim().slice(0, 240);
+    }
+    if (input.kind !== undefined) patch.kind = normalizeMemoryKind(input.kind);
+    if (input.importance !== undefined) {
+      patch.importance = clampImportance(input.importance, item.importance);
+    }
+    if (Object.keys(patch).length === 0) return true;
+    this.store.updateItem(input.id, patch);
+    const updated = this.store.getItem(input.id);
+    if (updated?.id) {
+      await this.index.syncItem({ ...updated, id: updated.id });
+    }
+    this.invalidateGroup(input.groupId);
+    return true;
+  }
+
+  listGroupMemories(input: {
+    groupId: string;
+    userId?: string;
+    limit?: number;
+  }): MemoryItem[] {
+    return this.store.listItems(input.groupId, {
+      ...(input.userId ? { userId: input.userId } : {}),
+      ...(input.limit ? { limit: input.limit } : {}),
+    });
+  }
+
+  /** 用群名片/昵称/user_id 找到成员 */
+  resolveGroupMember(
+    groupId: string,
+    who: string,
+  ): { userId?: string; userName?: string } | null {
+    const value = who.trim();
+    if (!value) return null;
+    const direct = this.store.getProfile(groupId, value);
+    if (direct) return { userId: direct.userId, userName: direct.name || value };
+    const profiles = this.store.listProfiles(groupId, 300);
+    const byName = profiles.find(
+      (profile) => profile.name === value || profile.aliases.includes(value),
+    );
+    if (byName) {
+      return { userId: byName.userId, userName: byName.name || value };
+    }
+    const items = this.store.listItems(groupId, { limit: 500 });
+    const byItem = items.find(
+      (item) => item.userId === value || item.userName === value,
+    );
+    if (byItem?.userId) {
+      return { userId: byItem.userId, userName: byItem.userName || value };
+    }
+    return null;
+  }
+
+  async rememberUserMemory(input: {
+    adapter?: string;
+    userId: string;
+    userName?: string;
+    text: string;
+    kind?: string;
+    importance?: number;
+    sourceSessionId?: string;
+  }): Promise<{ id: number; merged: boolean }> {
+    return this.userMemory.remember(input);
+  }
+
+  async updateUserMemory(input: {
+    adapter?: string;
+    userId: string;
+    id: number;
+    text?: string;
+    kind?: string;
+    importance?: number;
+  }): Promise<boolean> {
+    return this.userMemory.update(input);
+  }
+
+  async forgetUserMemory(input: {
+    adapter?: string;
+    userId: string;
+    id: number;
+  }): Promise<boolean> {
+    return this.userMemory.forget(input);
+  }
+
+  listUserMemories(input: {
+    adapter?: string;
+    userId: string;
+    limit?: number;
+  }): UserMemoryItem[] {
+    return this.userMemory.list(input);
+  }
+
+  async recallUserMemory(input: {
+    adapter?: string;
+    userId: string;
+    query: string;
+    limit?: number;
+  }): Promise<UserMemoryItem[]> {
+    return this.userMemory.recall(input);
   }
 
   /** 模型可调用的资料查找 */
@@ -284,7 +586,7 @@ export class MemoryEngine {
     if (!item || item.groupId !== groupId) return false;
     this.store.removeItems([memoryId]);
     await this.index.removeItems([memoryId]);
-    this.cache.invalidateGroup(groupId);
+    this.invalidateGroup(groupId);
     return true;
   }
 
@@ -292,7 +594,7 @@ export class MemoryEngine {
     const ids = this.store.clearGroup(groupId);
     await this.index.clearGroup(groupId);
     await this.index.dropGroupMessages(groupId);
-    this.cache.invalidateGroup(groupId);
+    this.invalidateGroup(groupId);
     return ids.length;
   }
 
@@ -390,7 +692,7 @@ export class MemoryEngine {
     if (profiles.length > 0) {
       await this.index.syncProfiles(profiles);
     }
-    for (const groupId of groups) this.cache.invalidateGroup(groupId);
+    for (const groupId of groups) this.invalidateGroup(groupId);
     if (ids.length > 0) {
       this.deps.logger.info(
         `[memory] 导入记忆 ${ids.length} 条，跳过 ${skipped} 条，缺少群号 ${missingGroup} 条`,
@@ -409,6 +711,19 @@ export class MemoryEngine {
     return this.index.reindex();
   }
 
+  private invalidateGroup(groupId: string): void {
+    this.cache.invalidateGroup(groupId);
+    this.clearAgentCache();
+  }
+
+  private clearAgentCache(): void {
+    try {
+      this.deps.clearAgentCache?.();
+    } catch (error) {
+      this.deps.logger.debug(`[memory] 清理 agent 注入缓存失败：${error}`);
+    }
+  }
+
   private prune(): void {
     try {
       const cfg = this.deps.getConfig().memory;
@@ -418,6 +733,8 @@ export class MemoryEngine {
       const removedIds = this.store.deleteItemsOlderThan(itemCutoff);
       if (removedIds.length > 0) {
         void this.index.removeItems(removedIds);
+        this.cache.clear();
+        this.clearAgentCache();
         this.deps.logger.info(
           `[memory] 清理过期记忆 ${removedIds.length} 条（保留 ${cfg.retentionMonths} 个月）`,
         );
@@ -446,6 +763,7 @@ export class MemoryEngine {
     recallContext: (input) => this.apiRecallContext(input),
     memberProfile: (input) => this.apiMemberProfile(input),
     forget: (input) => this.apiForget(input),
+    clearCache: () => this.cache.clear(),
     exportMemories: (format) => this.exportMemories(format),
     importMemories: (input) => this.importMemories(input),
   };

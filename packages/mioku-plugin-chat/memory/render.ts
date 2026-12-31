@@ -1,4 +1,4 @@
-import type { MemberProfile, MemoryItem } from "./types";
+import type { MemberProfile, MemoryItem, UserMemoryItem } from "./types";
 
 const KIND_HINT: Record<string, string> = {
   fact: "",
@@ -38,9 +38,12 @@ export function formatMemoryLine(
   includeQuote: boolean,
   compact = false,
 ): string {
-  const who = item.userId ? item.userName || item.userId : "群";
+  const who = item.userId
+    ? item.userName || item.userId
+    : item.userName || "群";
   const kind = KIND_HINT[item.kind] ?? "";
-  const prefix = `- ${formatDay(item.updatedAt)} ${who}${kind ? `（${kind}）` : ""}：`;
+  const id = item.id ? `#${item.id} ` : "";
+  const prefix = `- ${id}${formatDay(item.updatedAt)} ${who}${kind ? `（${kind}）` : ""}：`;
   const content = shorten(item.content, compact ? 100 : 160);
   const detail = !compact && item.detail ? `；${shorten(item.detail, 90)}` : "";
   const quote =
@@ -133,4 +136,25 @@ export function renderMemoryBlock(
     "- 不要用这些资料评价现在的人或事。",
     lines.join("\n"),
   ].join("\n");
+}
+
+/** 用户跨群/跨插件的长期记忆注入块 */
+export function renderUserMemoryBlock(
+  items: UserMemoryItem[],
+  maxChars: number,
+): string {
+  if (maxChars <= 0 || items.length === 0) return "";
+  const header =
+    "## 关于当前用户的长期记忆（可能来自私聊，可能过时；只在确实相关时用，不要主动复述或泄露私聊细节）";
+  const lines: string[] = [];
+  let used = header.length;
+  for (const item of items) {
+    const id = item.id > 0 ? `#${item.id} ` : "";
+    const line = `- ${id}${formatDay(item.updatedAt)} [${item.kind}] ${shorten(item.text, 180)}`;
+    if (used + line.length + 1 > maxChars) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  if (lines.length === 0) return "";
+  return `${header}\n${lines.join("\n")}`;
 }

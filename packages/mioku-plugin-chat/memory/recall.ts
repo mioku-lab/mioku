@@ -317,7 +317,12 @@ export function formatRecallHits(hits: RecallHit[], max = 8): string {
             : hit.source === "profile"
               ? "画像"
               : "原文";
-      const id = hit.messageId ? ` #${hit.messageId}` : "";
+      const id =
+        hit.source === "memory" && hit.memoryId
+          ? ` #${hit.memoryId}`
+          : hit.messageId
+            ? ` #${hit.messageId}`
+            : "";
       return `[${when}]（${tag}）${hit.speaker}${id}：${hit.text}`;
     })
     .join("\n");
@@ -343,7 +348,8 @@ export function formatProfile(
   if (memories.length > 0) {
     lines.push("相关记忆：");
     for (const memory of memories) {
-      lines.push(`- ${formatDateTime(memory.updatedAt)} ${memory.content}`);
+      const id = memory.id ? `#${memory.id} ` : "";
+      lines.push(`- ${id}${formatDateTime(memory.updatedAt)} ${memory.content}`);
     }
   }
   return lines.join("\n");

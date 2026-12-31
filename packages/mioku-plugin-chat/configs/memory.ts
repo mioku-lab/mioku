@@ -19,6 +19,8 @@ export const MEMORY_CONFIG: MemoryConfig = {
   profileEnabled: true,
   profileUpdateEvery: 40,
   recallToolsEnabled: true,
+  writeToolsEnabled: true,
+  userMemoryEnabled: true,
   recallToolBudget: 5,
   contextLookbackDays: 30,
   cacheTtlMs: 90_000,

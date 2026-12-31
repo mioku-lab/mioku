@@ -3,26 +3,15 @@ import type { ChatConfig } from "../types";
 import { extractJsonObject } from "../utils/json";
 import { isRecord, readField } from "../utils/record";
 import { formatDateTime } from "./render";
+import { normalizeMemoryKind } from "./kinds";
 import type { MemoryStore } from "./store";
 import type {
   ExtractedMemory,
   MemberProfile,
   MemoryItem,
-  MemoryKind,
 } from "./types";
 import type { MemoryIndex } from "./vector";
 import { WORKING_MAX_TOKENS } from "../utils/model";
-
-const KINDS = new Set<MemoryKind>([
-  "fact",
-  "event",
-  "preference",
-  "promise",
-  "relation",
-  "plan",
-  "health",
-  "other",
-]);
 
 interface BufferedMessage {
   userId: string;
@@ -554,12 +543,11 @@ function normalizeCandidate(raw: unknown): ExtractedMemory | null {
   if (!isRecord(raw)) return null;
   const content = cleanText(raw.content, 400);
   if (!content) return null;
-  const kindRaw = cleanText(raw.kind, 20) as MemoryKind;
   const about = cleanText(raw.about, 64);
   return {
     about: about || undefined,
     aboutName: cleanText(raw.about_name, 40) || undefined,
-    kind: KINDS.has(kindRaw) ? kindRaw : "other",
+    kind: normalizeMemoryKind(raw.kind),
     content,
     detail: cleanText(raw.detail, 240) || undefined,
     quote: cleanText(raw.quote, 240) || undefined,

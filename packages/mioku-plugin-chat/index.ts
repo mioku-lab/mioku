@@ -11,6 +11,7 @@ import {
 } from "mioku";
 import { VectorService } from "mioku-service-vector";
 import { MemoryEngine, type MemoryModel } from "./memory";
+import type { UserMemoryApi } from "./memory/types";
 import { initDatabase, type ChatDatabase } from "./db";
 import { HumanizeEngine } from "./humanize";
 import { SessionManager } from "./manage/session";
@@ -95,6 +96,11 @@ function createMemoryEngine(
       getConfig: (groupId) => configStore.provider(groupId),
       getModel,
       getVectors: () => vectors,
+      getAgentMemory: () =>
+        getPluginRuntimeState<{ memory?: UserMemoryApi }>("agent").memory,
+      clearAgentCache: () => {
+        getPluginRuntimeState<{ clearCache?: () => void }>("agent").clearCache?.();
+      },
       logger: ctx.logger,
     });
     void engine.init().catch((err) => {

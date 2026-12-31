@@ -47,6 +47,7 @@ export interface ChatSender extends SenderInfo {
 /** 触发本轮对话的事件 */
 export interface ChatTurnEvent {
   readonly self_id?: string;
+  readonly identity?: { readonly adapter?: string };
   readonly message_type?: string;
   readonly group_id?: string;
   readonly user_id?: string;

@@ -107,6 +107,14 @@ export function normalizeMemoryConfig(raw: unknown): MemoryConfig {
       value.recallToolsEnabled,
       MEMORY_CONFIG.recallToolsEnabled,
     ),
+    writeToolsEnabled: bool(
+      value.writeToolsEnabled,
+      MEMORY_CONFIG.writeToolsEnabled,
+    ),
+    userMemoryEnabled: bool(
+      value.userMemoryEnabled,
+      MEMORY_CONFIG.userMemoryEnabled,
+    ),
     recallToolBudget: num(
       value.recallToolBudget,
       MEMORY_CONFIG.recallToolBudget,
